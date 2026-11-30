@@ -27,12 +27,14 @@ Route::get('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])
     ->withoutMiddleware(ResolveHospital::class);
 Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'receive'])
     ->name('webhooks.whatsapp.receive')
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1')
+    ->withoutMiddleware(ResolveHospital::class);
 Route::get('/whatsapp/webhook', [WhatsAppWebhookController::class, 'verify'])
     ->name('whatsapp.webhook.verify')
     ->withoutMiddleware(ResolveHospital::class);
 Route::post('/whatsapp/webhook', [WhatsAppWebhookController::class, 'receive'])
-    ->name('whatsapp.webhook.receive');
+    ->name('whatsapp.webhook.receive')
+    ->withoutMiddleware(ResolveHospital::class);
 Route::get('/whatsapp/webhook/{hospitalSlug}', [WhatsAppWebhookController::class, 'verifyTenant'])
     ->name('tenant.whatsapp.webhook.verify')
     ->middleware('throttle:60,1');

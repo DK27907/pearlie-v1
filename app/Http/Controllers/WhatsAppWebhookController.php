@@ -5,11 +5,13 @@ namespace App\Http\Controllers;
 use App\Exceptions\MissingProviderCredentialsException;
 use App\Jobs\ProcessWhatsAppInboundMessage;
 use App\Models\Hospital;
+use App\Models\HospitalIntegrationCredential;
+use App\Services\HospitalSettings;
 use App\Services\ProviderCredentialResolver;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
-use RuntimeException;
 
 class WhatsAppWebhookController extends Controller
 {
@@ -66,47 +68,65 @@ class WhatsAppWebhookController extends Controller
 
     public function receive(Request $request): Response
     {
-        try {
-            $secret = (string) $this->whatsappCredential('whatsapp_app_secret', 'app_secret');
-        } catch (MissingProviderCredentialsException $exception) {
-            Log::error('WhatsApp webhook signature credentials are missing.', [
-                'exception' => $exception,
-            ]);
-
-            return response($exception->getMessage(), 503);
+        $payload = json_decode($request->getContent(), true);
+        if (! is_array($payload)) {
+            return response('Invalid webhook payload.', 400);
         }
 
-        if ($secret === '') {
-            Log::error('WhatsApp webhook rejected because signature verification is not configured.');
+        $phoneNumberId = data_get($payload, 'entry.0.changes.0.value.metadata.phone_number_id');
+        if (! is_string($phoneNumberId) || $phoneNumberId === '') {
+            return response('WhatsApp phone number ID is missing from the webhook payload.', 400);
+        }
 
-            return response('Webhook signature verification is not configured.', 503);
+        $hospital = $this->hospitalForPhoneNumberId($phoneNumberId);
+        if (! $hospital) {
+            Log::warning('WhatsApp webhook could not resolve a hospital for its phone number ID.', [
+                'phone_number_id' => $phoneNumberId,
+            ]);
+
+            return response('Hospital not found for this WhatsApp phone number.', 404);
+        }
+
+        app()->instance('currentHospital', $hospital);
+
+        try {
+            $credentials = $this->hospitalWhatsAppCredentials($hospital);
+        } catch (DecryptException $exception) {
+            Log::error('WhatsApp webhook credentials could not be decrypted for the resolved hospital.', [
+                'hospital_id' => $hospital->id,
+                'exception_class' => $exception::class,
+            ]);
+
+            return response('WhatsApp App Secret is not configured for this hospital.', 403);
+        }
+
+        $appSecret = filled($hospital->whatsapp_app_secret)
+            ? (string) $hospital->whatsapp_app_secret
+            : (string) ($credentials['app_secret'] ?? '');
+        if ($appSecret === '') {
+            Log::error('WhatsApp webhook App Secret is missing for the resolved hospital.', [
+                'hospital_id' => $hospital->id,
+            ]);
+
+            return response('WhatsApp App Secret is not configured for this hospital.', 403);
         }
 
         $signature = (string) $request->header('X-Hub-Signature-256');
-        $expected = 'sha256='.hash_hmac('sha256', $request->getContent(), $secret);
+        $expected = 'sha256='.hash_hmac('sha256', $request->getContent(), $appSecret);
         if ($signature === '' || ! hash_equals($expected, $signature)) {
-            return response('Invalid signature', 401);
+            return response('Invalid signature.', 403);
         }
 
-        try {
-            $this->whatsappCredential('whatsapp_phone_number_id', 'phone_number_id');
-            $this->whatsappCredential('whatsapp_access_token', 'access_token');
-        } catch (MissingProviderCredentialsException $exception) {
-            Log::error('WhatsApp outbound credentials are missing for the inbound webhook.', [
-                'exception' => $exception,
+        if (blank($credentials['access_token'] ?? null)) {
+            Log::error('WhatsApp access token is missing for the resolved hospital.', [
+                'hospital_id' => $hospital->id,
             ]);
 
-            return response($exception->getMessage(), 503);
+            return response('WhatsApp access token is not configured for this hospital.', 503);
         }
 
-        $payload = $request->json()->all();
         if (($payload['object'] ?? null) !== 'whatsapp_business_account') {
             return response('Ignored', 200);
-        }
-
-        $hospital = hospital();
-        if (! $hospital instanceof Hospital) {
-            throw new RuntimeException('A hospital context is required to queue an inbound WhatsApp message.');
         }
 
         foreach ($payload['entry'] ?? [] as $entry) {
@@ -142,6 +162,84 @@ class WhatsAppWebhookController extends Controller
         }
 
         return response('EVENT_RECEIVED', 200);
+    }
+
+    private function hospitalForPhoneNumberId(string $phoneNumberId): ?Hospital
+    {
+        $hospitals = Hospital::withoutGlobalScopes()
+            ->where('whatsapp_phone_number_id', $phoneNumberId)
+            ->limit(2)
+            ->get();
+        if ($hospitals->count() === 1) {
+            return $hospitals->first();
+        }
+        if ($hospitals->isNotEmpty()) {
+            Log::error('WhatsApp phone number ID is assigned to multiple hospitals.', [
+                'phone_number_id' => $phoneNumberId,
+            ]);
+
+            return null;
+        }
+
+        $hospitalIds = [];
+        $credentials = HospitalIntegrationCredential::withoutGlobalScopes()
+            ->where('provider', HospitalIntegrationCredential::PROVIDER_WHATSAPP)
+            ->get();
+
+        foreach ($credentials as $credential) {
+            try {
+                $values = $credential->credentials;
+            } catch (DecryptException $exception) {
+                Log::warning('Stored WhatsApp credentials could not be decrypted during tenant resolution.', [
+                    'hospital_id' => $credential->hospital_id,
+                    'exception_class' => $exception::class,
+                ]);
+
+                continue;
+            }
+
+            if ((string) data_get($values, 'phone_number_id') === $phoneNumberId) {
+                $hospitalIds[] = (int) $credential->hospital_id;
+            }
+        }
+
+        $hospitalIds = array_values(array_unique($hospitalIds));
+        if (count($hospitalIds) !== 1) {
+            if (count($hospitalIds) > 1) {
+                Log::error('WhatsApp credential phone number ID matches multiple hospitals.', [
+                    'phone_number_id' => $phoneNumberId,
+                ]);
+            }
+
+            return null;
+        }
+
+        return Hospital::withoutGlobalScopes()->find($hospitalIds[0]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function hospitalWhatsAppCredentials(Hospital $hospital): array
+    {
+        $credentials = (new HospitalSettings)->for($hospital)->credential(
+            HospitalIntegrationCredential::PROVIDER_WHATSAPP,
+        ) ?? [];
+        $legacyCredentials = [
+            'phone_number_id' => $hospital->whatsapp_phone_number_id,
+            'access_token' => $hospital->whatsapp_access_token,
+            'app_secret' => $hospital->whatsapp_app_secret,
+            'verify_token' => $hospital->whatsapp_verify_token,
+            'api_version' => $hospital->whatsapp_api_version,
+        ];
+
+        foreach ($legacyCredentials as $key => $value) {
+            if (blank($credentials[$key] ?? null) && filled($value)) {
+                $credentials[$key] = $value;
+            }
+        }
+
+        return $credentials;
     }
 
     public function handle(Request $request): Response

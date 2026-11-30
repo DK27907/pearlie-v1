@@ -412,6 +412,9 @@ class SettingsPageTest extends TestCase
             ->assertRedirect(route('admin.integration-settings.edit', ['tab' => 'whatsapp']));
 
         $this->assertSame($credentials, app(HospitalSettings::class)->for($hospital)->credential('whatsapp'));
+        $hospital->refresh();
+        $this->assertSame('123456789', $hospital->whatsapp_phone_number_id);
+        $this->assertSame('test-app-secret', $hospital->whatsapp_app_secret);
     }
 
     public function test_sms_credentials_round_trip(): void

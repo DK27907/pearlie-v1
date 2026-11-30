@@ -104,6 +104,10 @@ class MessagingProviderTest extends TestCase
             ->where('hospital_id', hospital()->id)
             ->where('provider', HospitalIntegrationCredential::PROVIDER_WHATSAPP)
             ->delete();
+        hospital()->forceFill([
+            'whatsapp_phone_number_id' => null,
+            'whatsapp_access_token' => null,
+        ])->save();
         config([
             'whatsapp.phone_number_id' => null,
             'whatsapp.access_token' => null,

@@ -33,6 +33,12 @@ class ProviderCredentialResolver
                 ->credential(mb_strtolower(str_replace('-', '', $provider))) ?? [];
 
             foreach ($legacyAttributeMap as $key => $attribute) {
+                if ($key === 'phone_number_id' && filled($hospital->getAttribute($attribute))) {
+                    $tenantCredentials[$key] = $hospital->getAttribute($attribute);
+
+                    continue;
+                }
+
                 if (! filled($tenantCredentials[$key] ?? null)
                     && filled($hospital->getAttribute($attribute))
                 ) {

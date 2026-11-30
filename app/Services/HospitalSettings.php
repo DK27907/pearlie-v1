@@ -182,6 +182,25 @@ class HospitalSettings
                         ],
                     );
                 });
+
+                if ($provider === HospitalIntegrationCredential::PROVIDER_WHATSAPP) {
+                    $legacyAttributes = [];
+                    foreach ([
+                        'phone_number_id' => 'whatsapp_phone_number_id',
+                        'access_token' => 'whatsapp_access_token',
+                        'verify_token' => 'whatsapp_verify_token',
+                        'app_secret' => 'whatsapp_app_secret',
+                        'api_version' => 'whatsapp_api_version',
+                    ] as $key => $attribute) {
+                        if (array_key_exists($key, $credentials)) {
+                            $legacyAttributes[$attribute] = $credentials[$key];
+                        }
+                    }
+
+                    if ($legacyAttributes !== []) {
+                        $this->boundHospital()->forceFill($legacyAttributes)->save();
+                    }
+                }
             });
         } catch (DecryptException $exception) {
             Log::warning('Replacing unreadable hospital integration credentials.', [
