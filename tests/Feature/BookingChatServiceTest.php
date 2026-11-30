@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Jobs\SendPaymentNotification;
+use App\Models\Announcement;
+use App\Models\AnnouncementRecipient;
 use App\Models\AppointmentRequest;
 use App\Models\Conversation;
 use App\Models\DoctorAvailability;
@@ -30,6 +32,89 @@ use Tests\TestCase;
 class BookingChatServiceTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_one_confirms_a_delivered_whatsapp_reminder_and_records_attendance(): void
+    {
+        [$hospital] = $this->createContext();
+        Http::preventStrayRequests();
+        $appointment = $this->createWhatsAppReminder($hospital, '254712345678');
+
+        $response = app(BookingChatService::class)->handle('254712345678', '1', 'whatsapp');
+
+        $appointment->refresh();
+        $this->assertSame('appointment_reminder_confirmation', $response->source);
+        $this->assertStringContainsString('recorded your confirmation', $response->message);
+        $this->assertSame(AppointmentRequest::STATUS_CONFIRMED, $appointment->status);
+        $this->assertNotNull($appointment->patient_confirmed_at);
+    }
+
+    public function test_two_starts_rescheduling_for_the_delivered_whatsapp_reminder(): void
+    {
+        [$hospital] = $this->createContext();
+        Http::preventStrayRequests();
+        $appointment = $this->createWhatsAppReminder($hospital, '254712345678');
+        $chat = app(BookingChatService::class);
+
+        $reschedulePrompt = $chat->handle('254712345678', '2', 'whatsapp');
+        $dateResponse = $chat->handle('254712345678', 'tomorrow', 'whatsapp');
+
+        $this->assertSame('appointment_reminder_reschedule', $reschedulePrompt->source);
+        $this->assertStringContainsString('What new date would you prefer?', $reschedulePrompt->message);
+        $this->assertSame((int) $appointment->id, (int) $reschedulePrompt->appointmentId);
+        $this->assertSame('LIFECYCLE_RESCHEDULE_TIME', $dateResponse->state);
+    }
+
+    public function test_hapana_starts_the_swahili_reschedule_flow_for_a_delivered_reminder(): void
+    {
+        [$hospital] = $this->createContext();
+        Http::preventStrayRequests();
+        $this->createWhatsAppReminder($hospital, '254712345678');
+
+        $response = app(BookingChatService::class)->handle('254712345678', 'hapana', 'whatsapp');
+
+        $this->assertSame('appointment_reminder_reschedule', $response->source);
+        $this->assertStringContainsString('Ni tarehe gani mpya ungependa?', $response->message);
+    }
+
+    public function test_one_from_a_different_whatsapp_phone_cannot_confirm_a_reminder(): void
+    {
+        [$hospital] = $this->createContext();
+        Http::preventStrayRequests();
+        $appointment = $this->createWhatsAppReminder($hospital, '254712345678');
+
+        $response = app(BookingChatService::class)->handle('254798765432', '1', 'whatsapp');
+
+        $appointment->refresh();
+        $this->assertSame('appointment_reminder_clarification', $response->source);
+        $this->assertNull($appointment->patient_confirmed_at);
+    }
+
+    public function test_one_does_not_use_another_tenant_reminder_and_asks_which_appointment(): void
+    {
+        [$hospital] = $this->createContext();
+        $otherHospital = Hospital::factory()->create();
+        app()->instance('currentHospital', $otherHospital);
+        $this->createWhatsAppReminder($otherHospital, '254712345678');
+        app()->instance('currentHospital', $hospital);
+        Http::preventStrayRequests();
+
+        $response = app(BookingChatService::class)->handle('254712345678', '1', 'whatsapp');
+
+        $this->assertSame('appointment_reminder_clarification', $response->source);
+        $this->assertStringContainsString('Which appointment', $response->message);
+    }
+
+    public function test_swahili_affirmative_confirms_a_reminder_in_swahili(): void
+    {
+        [$hospital] = $this->createContext();
+        Http::preventStrayRequests();
+        $this->createWhatsAppReminder($hospital, '254712345678');
+
+        $response = app(BookingChatService::class)->handle('254712345678', 'ndio', 'whatsapp');
+
+        $this->assertSame('appointment_reminder_confirmation', $response->source);
+        $this->assertStringContainsString('tumerekodi uthibitisho wako', $response->message);
+    }
 
     public function test_extracts_service_by_full_name(): void
     {
@@ -192,7 +277,10 @@ class BookingChatServiceTest extends TestCase
 
         $this->assertSame('COLLECTING', $response->state);
         $this->assertSame($services[0]->id, $response->collectedFields['service_id']);
-        $this->assertStringContainsString('What date would you prefer', $response->message);
+        $datePrompt = $affirmation === 'Ndio'
+            ? 'Tafadhali chagua tarehe inayopatikana'
+            : 'What date would you prefer';
+        $this->assertStringContainsString($datePrompt, $response->message);
         $this->assertStringNotContainsString('There is no booking waiting', $response->message);
     }
 
@@ -3551,6 +3639,45 @@ class BookingChatServiceTest extends TestCase
 
         $this->assertSame('COLLECTING', $response->state);
         $this->assertNotNull($response->collectedFields['service_id']);
+    }
+
+    private function createWhatsAppReminder(Hospital $hospital, string $phone): AppointmentRequest
+    {
+        $appointment = AppointmentRequest::factory()->create([
+            'hospital_id' => $hospital->id,
+            'session_id' => 'admin-created-reminder-appointment',
+            'phone' => '0712 345 678',
+            'preferred_date' => today()->addDays(3),
+            'slot_start_time' => '10:00:00',
+            'status' => AppointmentRequest::STATUS_CONFIRMED,
+        ]);
+        $admin = User::factory()->create([
+            'hospital_id' => $hospital->id,
+            'is_admin' => true,
+            'role' => 'hospital_admin',
+        ]);
+        $announcement = Announcement::query()->create([
+            'hospital_id' => $hospital->id,
+            'sent_by_user_id' => $admin->id,
+            'reminder_appointment_id' => $appointment->id,
+            'type' => 'reminder',
+            'message' => 'Your appointment is coming up. Reply 1 to confirm, 2 to reschedule.',
+            'audience_filter' => ['appointment_date' => $appointment->preferred_date->toDateString()],
+            'channel' => 'whatsapp',
+            'sent_at' => now(),
+            'status' => 'sent',
+        ]);
+        AnnouncementRecipient::query()->create([
+            'announcement_id' => $announcement->id,
+            'appointment_request_id' => $appointment->id,
+            'recipient_name' => $appointment->name,
+            'recipient_phone' => $phone,
+            'rendered_message' => $announcement->message,
+            'sent_at' => now(),
+            'delivery_status' => 'sent',
+        ]);
+
+        return $appointment;
     }
 
     /**

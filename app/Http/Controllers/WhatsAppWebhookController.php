@@ -77,6 +77,7 @@ class WhatsAppWebhookController extends Controller
 
     public function receive(Request $request): Response
     {
+        $webhookReceivedAt = microtime(true);
         $payload = json_decode($request->getContent(), true);
         if (! is_array($payload)) {
             return response('Invalid webhook payload.', 400);
@@ -164,22 +165,62 @@ class WhatsAppWebhookController extends Controller
                             ?? data_get($message, 'button.text'),
                         default => null,
                     };
+                    if ($type === 'interactive'
+                        && data_get($message, 'interactive.type') === 'button_reply'
+                        && is_string($incomingMessage)
+                    ) {
+                        $incomingMessage = $this->normalizeReminderButtonReply(
+                            $incomingMessage,
+                            (string) data_get($message, 'interactive.button_reply.title', ''),
+                        );
+                    }
                     if (! is_string($incomingMessage) || $incomingMessage === '') {
                         continue;
                     }
 
+                    $dispatchStartedAt = microtime(true);
                     ProcessWhatsAppInboundMessage::dispatch(
                         (int) $hospital->id,
                         (string) $message['from'],
                         $incomingMessage,
                         isset($message['id']) ? (string) $message['id'] : null,
                         isset($message['timestamp']) ? (string) $message['timestamp'] : null,
+                        $webhookReceivedAt,
+                        is_string($type) ? $type : null,
+                        $dispatchStartedAt,
                     );
+                    Log::info('WhatsApp inbound message dispatched.', [
+                        'hospital_id' => $hospital->id,
+                        'message_type' => is_string($type) ? $type : 'unknown',
+                        'webhook_to_dispatch_ms' => round((microtime(true) - $webhookReceivedAt) * 1000, 2),
+                    ]);
                 }
             }
         }
 
         return response('EVENT_RECEIVED', 200);
+    }
+
+    private function normalizeReminderButtonReply(string $buttonId, string $buttonTitle): string
+    {
+        $normalizedId = mb_strtolower(trim($buttonId));
+        $normalizedTitle = mb_strtolower(trim($buttonTitle));
+
+        if (in_array($normalizedId, ['1', 'confirm', 'yes'], true)
+            || str_contains($normalizedId, 'confirm')
+            || preg_match('/\b(confirm|yes)\b/u', $normalizedTitle) === 1
+        ) {
+            return '1';
+        }
+
+        if (in_array($normalizedId, ['2', 'reschedule', 'no'], true)
+            || str_contains($normalizedId, 'reschedule')
+            || preg_match('/\b(reschedule|no)\b/u', $normalizedTitle) === 1
+        ) {
+            return '2';
+        }
+
+        return $buttonId !== '' ? $buttonId : $buttonTitle;
     }
 
     private function hospitalForPhoneNumberId(string $phoneNumberId): ?Hospital

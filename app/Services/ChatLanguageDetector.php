@@ -8,24 +8,24 @@ class ChatLanguageDetector
         'asante', 'badilisha', 'baadaye', 'bei', 'daktari', 'dawa', 'dharura',
         'gani', 'ghairi', 'habari', 'hapana', 'hii', 'hiyo', 'homa', 'hujambo',
         'jambo', 'jina', 'kesho', 'kufuta', 'kwa', 'kwanini', 'la', 'leo', 'maumivu',
-        'mambo', 'marahaba', 'mgonjwa', 'miadi', 'mko', 'mnatoa', 'msaada', 'na',
-        'naomba', 'nashukuru', 'nataka', 'ndiyo', 'nina', 'ninataka', 'nini', 'nita', 'nitakuja',
-        'nisaidie', 'nzuri', 'poa', 'salama', 'samahani', 'sasa', 'shikamoo',
+        'mambo', 'marahaba', 'mbogi', 'mgonjwa', 'miadi', 'mko', 'mnatoa', 'msaada', 'na',
+        'naomba', 'nashukuru', 'nataka', 'ndio', 'ndiyo', 'nina', 'ninataka', 'nini', 'nita', 'nitakuja',
+        'niaje', 'nisaidie', 'nzuri', 'poa', 'salama', 'samahani', 'sasa', 'shikamoo',
         'shukran', 'sijui',         'simu', 'tafadhali', 'tunatoa', 'tunapatikana', 'weka', 'kuweka',
         'vipi', 'wa', 'wapi', 'ya', 'yako', 'za',
     ];
 
     private const ENGLISH_WORDS = [
-        'a', 'about', 'and', 'appointment', 'are', 'book', 'can', 'cost', 'dental',
+        'a', 'about', 'and', 'appointment', 'are', 'book', 'can', 'confirm', 'cost', 'dental',
         'doctor', 'do', 'help', 'hello', 'hey', 'hi', 'how', 'i', 'is', 'located',
         'my', 'need', 'no', 'offer', 'phone', 'please', 'price', 'services', 'thank',
-        'thanks', 'the', 'what', 'when', 'where', 'which', 'you',
+        'thanks', 'the', 'what', 'when', 'where', 'which', 'yes', 'you',
     ];
 
     private const STRONG_SWAHILI_CUES = [
-        'asante', 'habari', 'hujambo', 'jambo', 'naomba', 'nataka',
+        'asante', 'habari', 'hapana', 'hujambo', 'jambo', 'mbogi', 'naomba', 'ndio', 'ndiyo', 'niaje', 'nataka',
         'nisaidie', 'ninataka', 'mko', 'mnatoa', 'nashukuru', 'shikamoo',
-        'shukran',
+        'shukran', 'poa', 'sasa',
     ];
 
     private const STRONG_ENGLISH_CUES = [

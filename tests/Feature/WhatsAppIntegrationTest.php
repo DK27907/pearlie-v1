@@ -12,6 +12,7 @@ use App\Services\WhatsAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -239,6 +240,55 @@ class WhatsAppIntegrationTest extends TestCase
             && $job->message === 'Hello');
     }
 
+    public function test_whatsapp_webhook_normalizes_interactive_reminder_buttons(): void
+    {
+        $this->createWhatsAppWebhookHospital('123456789012346', 'webhook-secret-value');
+        Queue::fake();
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'changes' => [[
+                    'value' => [
+                        'metadata' => ['phone_number_id' => '123456789012346'],
+                        'messages' => [
+                            [
+                                'id' => 'wamid.confirm-button',
+                                'from' => '254712345678',
+                                'type' => 'interactive',
+                                'interactive' => [
+                                    'type' => 'button_reply',
+                                    'button_reply' => ['id' => 'confirm_appointment', 'title' => 'Confirm'],
+                                ],
+                            ],
+                            [
+                                'id' => 'wamid.reschedule-button',
+                                'from' => '254712345678',
+                                'type' => 'interactive',
+                                'interactive' => [
+                                    'type' => 'button_reply',
+                                    'button_reply' => ['id' => 'manage_appointment', 'title' => 'Reschedule'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ]],
+            ]],
+        ];
+        $body = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $body, 'webhook-secret-value');
+
+        $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => $signature,
+        ], $body)->assertOk();
+
+        Queue::assertPushed(ProcessWhatsAppInboundMessage::class, fn (ProcessWhatsAppInboundMessage $job): bool => $job->providerMessageId === 'wamid.confirm-button'
+            && $job->message === '1'
+            && $job->messageType === 'interactive');
+        Queue::assertPushed(ProcessWhatsAppInboundMessage::class, fn (ProcessWhatsAppInboundMessage $job): bool => $job->providerMessageId === 'wamid.reschedule-button'
+            && $job->message === '2');
+    }
+
     public function test_incoming_message_triggers_the_booking_flow(): void
     {
         $this->createWhatsAppWebhookHospital('123456789012346', 'webhook-secret-value');
@@ -277,14 +327,17 @@ class WhatsAppIntegrationTest extends TestCase
             'channel' => 'whatsapp',
         ]);
         Queue::assertPushed(ProcessWhatsAppInboundMessage::class, fn (ProcessWhatsAppInboundMessage $job): bool => $job->message === 'Book an appointment'
-            && $job->providerMessageId === 'wamid.incoming');
+            && $job->providerMessageId === 'wamid.incoming'
+            && $job->webhookReceivedAt !== null
+            && $job->messageType === 'text');
     }
 
-    public function test_queued_whatsapp_job_shows_typing_before_processing_and_restores_tenant_context(): void
+    public function test_queued_whatsapp_job_sends_before_marking_read_and_logs_round_trip_timings(): void
     {
         $hospital = Hospital::factory()->create();
         $previousHospital = Hospital::factory()->create();
         app()->instance('currentHospital', $previousHospital);
+        Log::spy();
         $booking = \Mockery::mock(BookingChatService::class);
         $booking->shouldReceive('handle')
             ->once()
@@ -295,24 +348,40 @@ class WhatsAppIntegrationTest extends TestCase
                 return new ChatResponse('Yes, we offer Ultrasound Scan.', 'IDLE');
             });
         $whatsApp = \Mockery::mock(WhatsAppService::class);
-        $whatsApp->shouldReceive('markAsRead')
-            ->once()
-            ->with('wamid.typing', true);
         $whatsApp->shouldReceive('sendMessage')
             ->once()
+            ->ordered()
             ->with('254712345678', 'Yes, we offer Ultrasound Scan.')
             ->andReturn(['success' => true, 'message' => 'sent']);
+        $whatsApp->shouldReceive('markAsRead')
+            ->once()
+            ->ordered()
+            ->with('wamid.typing', false);
         $job = new ProcessWhatsAppInboundMessage(
             (int) $hospital->id,
             '254712345678',
             'Do you have ultrasound?',
             'wamid.typing',
             '1793380000',
+            microtime(true) - 0.02,
+            'text',
+            microtime(true) - 0.01,
         );
 
         $job->handle($booking, $whatsApp);
 
         $this->assertSame($previousHospital->id, hospital()->id);
+        Log::shouldHaveReceived('info')
+            ->once()
+            ->with('WhatsApp round-trip timing.', \Mockery::on(static fn (array $context): bool => $context['hospital_id'] === $hospital->id
+                && $context['message_type'] === 'text'
+                && $context['queue_wait_ms'] >= 0
+                && $context['webhook_to_job_start_ms'] >= 0
+                && $context['chat_service_ms'] >= 0
+                && $context['outbound_graph_ms'] >= 0
+                && $context['webhook_to_graph_ms'] >= 0
+                && $context['job_total_ms'] >= 0
+                && $context['delivery_succeeded'] === true));
     }
 
     public function test_whatsapp_typing_indicator_is_sent_with_the_read_receipt(): void
