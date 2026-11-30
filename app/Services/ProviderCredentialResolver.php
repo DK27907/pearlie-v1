@@ -118,11 +118,23 @@ class ProviderCredentialResolver
         array &$tenantCredentials,
         array $legacyAttributeMap,
     ): void {
+        $legacyAttribute = $legacyAttributeMap['access_token'] ?? null;
+        $legacyToken = $legacyAttribute === null
+            ? null
+            : $hospital->getAttribute($legacyAttribute);
+
         $integrationToken = $tenantCredentials['access_token'] ?? null;
         $hasIntegrationToken = array_key_exists('access_token', $tenantCredentials)
             && $integrationToken !== null;
         if ($hasIntegrationToken) {
             if ($this->isWellFormedWhatsAppAccessToken($integrationToken)) {
+                return;
+            }
+
+            // TEMPORARY: fall back to a well-formed legacy token while Demo's integration value is a placeholder.
+            if ($this->isWellFormedWhatsAppAccessToken($legacyToken)) {
+                $tenantCredentials['access_token'] = $legacyToken;
+
                 return;
             }
 
@@ -133,10 +145,6 @@ class ProviderCredentialResolver
             );
         }
 
-        $legacyAttribute = $legacyAttributeMap['access_token'] ?? null;
-        $legacyToken = $legacyAttribute === null
-            ? null
-            : $hospital->getAttribute($legacyAttribute);
         $hasLegacyToken = $legacyAttribute !== null && $legacyToken !== null;
 
         if ($this->isWellFormedWhatsAppAccessToken($legacyToken)) {

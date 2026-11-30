@@ -23,19 +23,15 @@ class WhatsAppTokenResolutionTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_malformed_canonical_integration_token_does_not_fall_through_to_valid_legacy_token(): void
+    public function test_resolves_well_formed_legacy_token_when_integration_token_is_malformed(): void
     {
-        $hospital = $this->createHospitalWithWhatsAppCredentials('test-access-token');
+        $hospital = $this->createHospitalWithWhatsAppCredentials('test-access-token', 'demo');
         $legacyToken = $this->validAccessToken();
         $hospital->forceFill(['whatsapp_access_token' => $legacyToken])->save();
 
-        try {
-            $this->resolveWhatsAppCredentials($hospital);
-            $this->fail('A malformed canonical integration token should not fall through to the legacy source.');
-        } catch (MissingProviderCredentialsException $exception) {
-            $this->assertStringContainsString('malformed', $exception->getMessage());
-            $this->assertStringContainsString('integration credentials', $exception->getMessage());
-        }
+        $resolved = $this->resolveWhatsAppCredentials($hospital);
+
+        $this->assertSame($legacyToken, $resolved['access_token']);
     }
 
     public function test_resolves_valid_integration_token_when_legacy_token_is_missing(): void
