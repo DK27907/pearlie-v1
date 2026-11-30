@@ -119,9 +119,9 @@ class WhatsAppWebhookController extends Controller
             return response('WhatsApp App Secret is not configured for this hospital.', 403);
         }
 
-        $appSecret = filled($credentials['app_secret'] ?? null)
-            ? (string) $credentials['app_secret']
-            : (string) ($hospital->whatsapp_app_secret ?? '');
+        $appSecret = filled($hospital->whatsapp_app_secret)
+            ? (string) $hospital->whatsapp_app_secret
+            : (string) ($credentials['app_secret'] ?? '');
         if ($appSecret === '') {
             Log::error('WhatsApp webhook App Secret is missing for the resolved hospital.', [
                 'hospital_id' => $hospital->id,

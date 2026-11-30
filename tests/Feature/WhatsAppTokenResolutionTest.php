@@ -149,6 +149,76 @@ class WhatsAppTokenResolutionTest extends TestCase
             && $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
+    public function test_signed_demo_webhook_dispatches_when_integration_token_is_placeholder_and_legacy_token_is_valid(): void
+    {
+        $accessToken = $this->validAccessToken();
+        $legacyAppSecret = 'legacy-demo-app-secret-value';
+        $hospital = Hospital::factory()->create([
+            'slug' => 'demo',
+            'whatsapp_phone_number_id' => '123456789012345',
+            'whatsapp_access_token' => $accessToken,
+            'whatsapp_app_secret' => $legacyAppSecret,
+            'whatsapp_api_version' => 'v21.0',
+        ]);
+        $hospital->forceFill(['id' => 6])->save();
+        $hospital->integrationCredentials()->create([
+            'provider' => HospitalIntegrationCredential::PROVIDER_WHATSAPP,
+            'credentials' => [
+                'phone_number_id' => '123456789012345',
+                'access_token' => 'test-access-token',
+                'app_secret' => 'stale-integration-app-secret',
+                'api_version' => 'v21.0',
+            ],
+            'is_active' => true,
+        ]);
+        Queue::fake([ProcessWhatsAppInboundMessage::class]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://graph.facebook.com/v21.0/123456789012345/messages' => Http::response([
+                'messages' => [['id' => 'wamid.demo-fallback-test']],
+            ]),
+        ]);
+
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'changes' => [[
+                    'value' => [
+                        'metadata' => ['phone_number_id' => '123456789012345'],
+                        'messages' => [[
+                            'from' => '254712345678',
+                            'type' => 'text',
+                            'text' => ['body' => 'Hi'],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+        $body = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $body, $legacyAppSecret);
+        $response = $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => $signature,
+        ], $body);
+
+        $response->assertOk()->assertContent('EVENT_RECEIVED');
+        Queue::assertPushed(ProcessWhatsAppInboundMessage::class);
+        $job = Queue::pushed(ProcessWhatsAppInboundMessage::class)->sole();
+        $this->assertSame(6, $job->hospitalId);
+
+        $booking = \Mockery::mock(BookingChatService::class);
+        $booking->shouldReceive('handle')
+            ->once()
+            ->with('254712345678', 'Hi', 'whatsapp')
+            ->andReturn(new ChatResponse('Hello from Demo.', 'IDLE'));
+
+        $job->handle($booking, app(WhatsAppService::class));
+
+        Http::assertSent(fn (ClientRequest $request): bool => $request->url()
+            === 'https://graph.facebook.com/v21.0/123456789012345/messages'
+            && $request->hasHeader('Authorization', 'Bearer '.$accessToken));
+    }
+
     public function test_sync_command_updates_both_encrypted_sources_and_preserves_other_credentials(): void
     {
         $hospital = $this->createHospitalWithWhatsAppCredentials(

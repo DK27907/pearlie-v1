@@ -57,7 +57,7 @@ class WhatsAppWebhookSecurityTest extends TestCase
         )->assertOk()->assertContent('EVENT_RECEIVED');
     }
 
-    public function test_webhook_uses_the_integration_app_secret_when_sources_disagree(): void
+    public function test_webhook_prefers_the_legacy_app_secret_when_sources_disagree(): void
     {
         $hospital = $this->createWhatsAppHospital('123456789012348', 'integration-app-secret-value');
         $hospital->forceFill(['whatsapp_app_secret' => 'legacy-app-secret-value'])->save();
@@ -69,12 +69,12 @@ class WhatsAppWebhookSecurityTest extends TestCase
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_HUB_SIGNATURE_256' => $legacySignature,
-        ], $content)->assertForbidden();
+        ], $content)->assertOk();
 
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_HUB_SIGNATURE_256' => $integrationSignature,
-        ], $content)->assertOk();
+        ], $content)->assertForbidden();
     }
 
     /**
