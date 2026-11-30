@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Hospital;
+use App\Models\HospitalIntegrationCredential;
 use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -86,5 +87,37 @@ class NotificationServiceTest extends TestCase
                 && $request->method() === 'POST'
                 && $request->hasHeader('Authorization');
         });
+    }
+
+    public function test_sms_is_not_configured_when_tenant_api_key_is_malformed(): void
+    {
+        app()->instance('currentHospital', Hospital::factory()->create());
+        config(['integrations.allow_global_fallback' => false]);
+        HospitalIntegrationCredential::factory()->create([
+            'provider' => HospitalIntegrationCredential::PROVIDER_SMS,
+            'credentials' => [
+                'provider' => 'africastalking',
+                'username' => 'demo',
+                'api_key' => 'invalid',
+            ],
+        ]);
+
+        $this->assertFalse(app(NotificationService::class)->smsIsConfigured());
+    }
+
+    public function test_sms_is_configured_when_tenant_africas_talking_credentials_are_well_formed(): void
+    {
+        app()->instance('currentHospital', Hospital::factory()->create());
+        config(['integrations.allow_global_fallback' => false]);
+        HospitalIntegrationCredential::factory()->create([
+            'provider' => HospitalIntegrationCredential::PROVIDER_SMS,
+            'credentials' => [
+                'provider' => 'africastalking',
+                'username' => 'demo',
+                'api_key' => str_repeat('a', 32),
+            ],
+        ]);
+
+        $this->assertTrue(app(NotificationService::class)->smsIsConfigured());
     }
 }

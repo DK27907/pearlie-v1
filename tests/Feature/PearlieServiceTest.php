@@ -102,7 +102,7 @@ class PearlieServiceTest extends TestCase
         $assistant = app(PearlieServiceV2::class);
 
         $assistant->processMessageWithPatientPhone(
-            'Do you provide bicycle repairs?',
+            'Habari, naomba hadithi fupi kuhusu safari ya kesho.',
             'scoped-language-swahili',
             'web',
             null,
@@ -122,11 +122,7 @@ class PearlieServiceTest extends TestCase
 
         Http::assertSent(fn ($request): bool => str_contains(
             $request['messages'][0]['content'],
-            'The current conversation language is Swahili or Kenyan Sheng.',
-        ));
-        Http::assertSent(fn ($request): bool => str_contains(
-            $request['messages'][0]['content'],
-            'mirror the user’s Swahili-English/Sheng mix when present.',
+            'The user is speaking Kenyan Swahili/Sheng. You MUST reply in natural, conversational Swahili/Sheng. Do NOT reply in English. Match their tone.',
         ));
         Http::assertSent(fn ($request): bool => str_contains(
             $request['messages'][0]['content'],

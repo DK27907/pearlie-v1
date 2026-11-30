@@ -203,21 +203,21 @@ class WhatsAppWebhookController extends Controller
 
     private function normalizeReminderButtonReply(string $buttonId, string $buttonTitle): string
     {
-        $normalizedId = mb_strtolower(trim($buttonId));
+        $normalizedId = mb_strtolower(trim(str_replace(['_', '-'], ' ', $buttonId)));
         $normalizedTitle = mb_strtolower(trim($buttonTitle));
 
+        if (in_array($normalizedId, ['2', 'reschedule', 'no', 'hapana', 'decline'], true)
+            || preg_match('/\b(reschedule|no|hapana|decline)\b/u', $normalizedId) === 1
+            || preg_match('/\b(reschedule|no|hapana|decline)\b/u', $normalizedTitle) === 1
+        ) {
+            return '2';
+        }
+
         if (in_array($normalizedId, ['1', 'confirm', 'yes'], true)
-            || str_contains($normalizedId, 'confirm')
+            || preg_match('/\b(confirm|yes)\b/u', $normalizedId) === 1
             || preg_match('/\b(confirm|yes)\b/u', $normalizedTitle) === 1
         ) {
             return '1';
-        }
-
-        if (in_array($normalizedId, ['2', 'reschedule', 'no'], true)
-            || str_contains($normalizedId, 'reschedule')
-            || preg_match('/\b(reschedule|no)\b/u', $normalizedTitle) === 1
-        ) {
-            return '2';
         }
 
         return $buttonId !== '' ? $buttonId : $buttonTitle;

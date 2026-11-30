@@ -10,6 +10,7 @@ use App\Models\Conversation;
 use App\Models\DoctorAvailability;
 use App\Models\Escalation;
 use App\Models\Hospital;
+use App\Models\HospitalIntegrationCredential;
 use App\Models\MpesaPayment;
 use App\Models\Service;
 use App\Models\User;
@@ -2812,6 +2813,88 @@ class BookingChatServiceTest extends TestCase
 
         $this->assertSame('IDLE', $response->state);
         $this->assertDatabaseCount('appointment_requests', 0);
+    }
+
+    public function test_one_in_confirmation_completes_the_booking_instead_of_repeating_the_prompt(): void
+    {
+        $this->createContext(bookingPaymentMode: Hospital::BOOKING_PAYMENT_MODE_CASH);
+        Http::preventStrayRequests();
+        $chat = app(BookingChatService::class);
+        $summary = $chat->handle(
+            'state-confirm-one',
+            'Book Dental Cleaning with Dr. Amina Njeri tomorrow at 9am. My name is Test Patient, phone 254748249882.',
+            'web',
+        );
+
+        $response = $chat->handle('state-confirm-one', '1', 'web');
+
+        $this->assertSame('CONFIRMING', $summary->state);
+        $this->assertSame('COMPLETED', $response->state);
+        $this->assertStringContainsString('Your appointment is confirmed.', $response->message);
+        $this->assertStringNotContainsString('Please confirm:', $response->message);
+        $this->assertDatabaseHas('appointment_requests', [
+            'session_id' => 'state-confirm-one',
+            'status' => AppointmentRequest::STATUS_CONFIRMED,
+        ]);
+    }
+
+    public function test_two_in_confirmation_declines_the_booking_request(): void
+    {
+        $this->createContext();
+        $chat = app(BookingChatService::class);
+        $chat->handle(
+            'state-confirm-two',
+            'Book Dental Cleaning with Dr. Amina Njeri tomorrow at 9am. My name is Test Patient, phone 254748249882.',
+            'web',
+        );
+
+        $response = $chat->handle('state-confirm-two', '2', 'web');
+
+        $this->assertSame('IDLE', $response->state);
+        $this->assertDatabaseCount('appointment_requests', 0);
+    }
+
+    public function test_hapana_in_confirmation_declines_the_booking_request(): void
+    {
+        $this->createContext();
+        $chat = app(BookingChatService::class);
+        $chat->handle(
+            'state-confirm-hapana',
+            'Book Dental Cleaning with Dr. Amina Njeri tomorrow at 9am. My name is Test Patient, phone 254748249882.',
+            'web',
+        );
+
+        $response = $chat->handle('state-confirm-hapana', 'hapana', 'web');
+
+        $this->assertSame('IDLE', $response->state);
+        $this->assertDatabaseCount('appointment_requests', 0);
+    }
+
+    public function test_confirmation_does_not_promise_sms_when_the_tenant_api_key_is_invalid(): void
+    {
+        [$hospital] = $this->createContext(bookingPaymentMode: Hospital::BOOKING_PAYMENT_MODE_CASH);
+        $hospital->forceFill(['reminder_enabled' => true])->save();
+        config(['integrations.allow_global_fallback' => false]);
+        HospitalIntegrationCredential::factory()->create([
+            'provider' => HospitalIntegrationCredential::PROVIDER_SMS,
+            'credentials' => [
+                'provider' => 'africastalking',
+                'username' => 'demo',
+                'api_key' => 'invalid',
+            ],
+        ]);
+        Http::preventStrayRequests();
+        $chat = app(BookingChatService::class);
+        $chat->handle(
+            'state-invalid-sms-confirmation',
+            'Book Dental Cleaning with Dr. Amina Njeri tomorrow at 9am. My name is Test Patient, phone 254748249882.',
+            'web',
+        );
+
+        $response = $chat->handle('state-invalid-sms-confirmation', 'yes', 'web');
+
+        $this->assertStringContainsString('No SMS reminder is scheduled right now.', $response->message);
+        $this->assertStringNotContainsString('An SMS reminder is scheduled', $response->message);
     }
 
     public function test_payment_pending_waits_and_reconciles_the_payment_callback(): void

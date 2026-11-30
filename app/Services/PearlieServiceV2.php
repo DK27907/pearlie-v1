@@ -1036,7 +1036,7 @@ class PearlieServiceV2
         $hospitalWebsite = $hospital ? $hospital->website : pearlie_config('hospital.website', '');
         $assistantName = $hospital?->chatbotName() ?? 'Assistant';
         $languageInstruction = match ($this->responseLanguage) {
-            'sw' => 'The current conversation language is Swahili or Kenyan Sheng. Reply in natural Swahili, or mirror the user’s Swahili-English/Sheng mix when present. Do not force formal Swahili when the user writes in Sheng.',
+            'sw' => 'The user is speaking Kenyan Swahili/Sheng. You MUST reply in natural, conversational Swahili/Sheng. Do NOT reply in English. Match their tone.',
             'en' => 'The current conversation language is English. Reply in English unless the latest message clearly uses Swahili or Kenyan Sheng; mirror a mixed-language message naturally.',
             default => 'Detect the user’s language. Reply in natural Swahili when they write in Swahili, mirror their Kenyan Sheng-English mix when they use Sheng, and otherwise reply in English.',
         };
