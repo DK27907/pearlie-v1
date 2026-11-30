@@ -55,7 +55,7 @@ class PearlieServiceV2
         $this->apiKey = filled($credentials['api_key'] ?? null)
             ? $credentials['api_key']
             : config('services.groq.api_key');
-        $this->model = config('services.groq.model', 'openai/gpt-oss-20b');
+        $this->model = config('services.groq.model', 'llama-3.3-70b-versatile');
         $this->baseUrl = config('services.groq.base_url', 'https://api.groq.com/openai/v1');
     }
 
