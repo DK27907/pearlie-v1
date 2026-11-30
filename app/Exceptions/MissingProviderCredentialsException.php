@@ -14,12 +14,14 @@ class MissingProviderCredentialsException extends RuntimeException
         public readonly string $provider,
         public readonly string $hospitalSlug,
         public readonly array $missingCredentials,
+        ?string $message = null,
     ) {
         $missing = $missingCredentials === [] ? '' : ' Missing: '.implode(', ', $missingCredentials).'.';
 
         parent::__construct(
-            "{$provider} is not configured for hospital [{$hospitalSlug}]. An admin must enter credentials in the hospital settings."
-            .$missing,
+            $message
+                ?? "{$provider} is not configured for hospital [{$hospitalSlug}]. An admin must enter credentials in the hospital settings."
+                    .$missing,
         );
     }
 
@@ -32,6 +34,19 @@ class MissingProviderCredentialsException extends RuntimeException
         array $missingCredentials,
     ): self {
         return new self($provider, (string) $hospital->slug, $missingCredentials);
+    }
+
+    public static function malformedAccessToken(
+        Hospital $hospital,
+        string $provider,
+        string $source,
+    ): self {
+        return new self(
+            $provider,
+            (string) $hospital->slug,
+            ['access_token'],
+            "{$provider} access token is malformed for hospital [{$hospital->slug}] (source: {$source}).",
+        );
     }
 
     /**

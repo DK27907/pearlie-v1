@@ -334,11 +334,16 @@ class MessagingProviderTest extends TestCase
             HospitalIntegrationCredential::PROVIDER_WHATSAPP,
             [
                 'phone_number_id' => 'test-phone-number-id',
-                'access_token' => 'test-access-token',
+                'access_token' => $this->validWhatsAppAccessToken(),
                 'api_version' => 'v20.0',
             ],
         );
 
         return $hospital;
+    }
+
+    private function validWhatsAppAccessToken(): string
+    {
+        return 'EAA'.str_repeat('A', 60);
     }
 }

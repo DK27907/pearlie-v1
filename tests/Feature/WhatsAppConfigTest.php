@@ -16,10 +16,11 @@ class WhatsAppConfigTest extends TestCase
     public function test_whatsapp_message_uses_the_unified_whatsapp_config_token(): void
     {
         app()->instance('currentHospital', Hospital::factory()->create());
+        $accessToken = 'EAA'.str_repeat('A', 60);
 
         config([
             'whatsapp.phone_number_id' => 'phone-id',
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => $accessToken,
             'whatsapp.api_version' => 'v20.0',
         ]);
         Http::preventStrayRequests();
@@ -37,6 +38,6 @@ class WhatsAppConfigTest extends TestCase
             'message' => 'WhatsApp message accepted for delivery.',
         ], $result);
         Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v20.0/phone-id/messages'
-            && $request->header('Authorization') === ['Bearer test-token']);
+            && $request->header('Authorization') === ['Bearer '.$accessToken]);
     }
 }

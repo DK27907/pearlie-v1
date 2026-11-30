@@ -177,7 +177,7 @@ class EscalationFlowTest extends TestCase
         ]);
         config([
             'whatsapp.phone_number_id' => 'business-phone-id',
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => 'EAA'.str_repeat('A', 60),
             'whatsapp.api_version' => 'v20.0',
         ]);
         Http::fake([
@@ -298,7 +298,7 @@ class EscalationFlowTest extends TestCase
             'services.africastalking.username' => null,
             'services.africastalking.api_key' => null,
             'whatsapp.phone_number_id' => 'business-phone-id',
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => 'EAA'.str_repeat('A', 60),
             'whatsapp.api_version' => 'v20.0',
             'pearlie.escalation.notify_phone' => null,
             'pearlie.escalation.notify_whatsapp' => '254700000000',
@@ -357,7 +357,7 @@ class EscalationFlowTest extends TestCase
         $this->disableNotificationProviders();
         config([
             'whatsapp.phone_number_id' => 'business-phone-id',
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => 'EAA'.str_repeat('A', 60),
             'whatsapp.api_version' => 'v20.0',
         ]);
         Http::fake([
@@ -426,7 +426,7 @@ class EscalationFlowTest extends TestCase
         Mail::fake();
         config([
             'whatsapp.phone_number_id' => 'business-phone-id',
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => 'EAA'.str_repeat('A', 60),
             'whatsapp.api_version' => 'v20.0',
             'services.africastalking.username' => null,
             'services.africastalking.api_key' => null,

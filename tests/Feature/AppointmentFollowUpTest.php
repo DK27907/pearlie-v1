@@ -32,7 +32,7 @@ class AppointmentFollowUpTest extends TestCase
             HospitalIntegrationCredential::PROVIDER_WHATSAPP,
             [
                 'phone_number_id' => 'test-phone-number-id',
-                'access_token' => 'test-access-token',
+                'access_token' => 'EAA'.str_repeat('A', 60),
                 'api_version' => 'v20.0',
             ],
         );

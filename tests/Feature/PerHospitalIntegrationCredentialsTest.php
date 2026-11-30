@@ -178,11 +178,12 @@ class PerHospitalIntegrationCredentialsTest extends TestCase
 
     public function test_whatsapp_service_uses_hospital_credentials_when_configured(): void
     {
+        $accessToken = 'EAA'.str_repeat('A', 60);
         $hospital = Hospital::factory()->create();
         $this->setCurrentHospital($hospital);
         app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', [
             'phone_number_id' => 'hospital-phone-id',
-            'access_token' => 'hospital-access-token',
+            'access_token' => $accessToken,
             'api_version' => 'v99.0',
         ]);
         Http::preventStrayRequests();
@@ -195,15 +196,16 @@ class PerHospitalIntegrationCredentialsTest extends TestCase
         app(WhatsAppService::class)->sendTemplate('254712345678', 'appointment_update', []);
 
         Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v99.0/hospital-phone-id/messages'
-            && $request->hasHeader('Authorization', 'Bearer hospital-access-token'));
+            && $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
     public function test_whatsapp_service_falls_back_to_env_when_hospital_has_no_credentials(): void
     {
+        $accessToken = 'EAA'.str_repeat('A', 60);
         config([
             'integrations.allow_global_fallback' => true,
             'whatsapp.phone_number_id' => 'global-phone-id',
-            'whatsapp.access_token' => 'global-access-token',
+            'whatsapp.access_token' => $accessToken,
             'whatsapp.api_version' => 'v20.0',
         ]);
         $this->setCurrentHospital(Hospital::factory()->create());
@@ -217,7 +219,7 @@ class PerHospitalIntegrationCredentialsTest extends TestCase
         app(WhatsAppService::class)->sendTemplate('254712345678', 'appointment_update', []);
 
         Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v20.0/global-phone-id/messages'
-            && $request->hasHeader('Authorization', 'Bearer global-access-token'));
+            && $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
     public function test_sms_uses_hospital_provider_and_credentials(): void

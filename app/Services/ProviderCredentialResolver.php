@@ -27,12 +27,22 @@ class ProviderCredentialResolver
         array $requiredCredentials,
         bool $allowGlobalFallback = false,
     ): array {
+        $isWhatsApp = mb_strtolower(str_replace('-', '', $provider)) === 'whatsapp';
+
         try {
             $tenantCredentials = $this->hospitalSettings
                 ->for($hospital)
                 ->credential(mb_strtolower(str_replace('-', '', $provider))) ?? [];
 
+            if ($isWhatsApp) {
+                $this->resolveWhatsAppAccessToken($hospital, $tenantCredentials, $legacyAttributeMap);
+            }
+
             foreach ($legacyAttributeMap as $key => $attribute) {
+                if ($isWhatsApp && $key === 'access_token') {
+                    continue;
+                }
+
                 if ($key === 'phone_number_id' && filled($hospital->getAttribute($attribute))) {
                     $tenantCredentials[$key] = $hospital->getAttribute($attribute);
 
@@ -75,6 +85,74 @@ class ProviderCredentialResolver
             );
         }
 
-        return array_replace($fallbackConfig, $tenantCredentials);
+        $resolvedCredentials = array_replace($fallbackConfig, $tenantCredentials);
+        $resolvedAccessToken = $resolvedCredentials['access_token'] ?? null;
+
+        if ($isWhatsApp
+            && $resolvedAccessToken !== null
+            && ! $this->isWellFormedWhatsAppAccessToken($resolvedAccessToken)
+        ) {
+            throw MissingProviderCredentialsException::malformedAccessToken(
+                $hospital,
+                $provider,
+                'global configuration',
+            );
+        }
+
+        return $resolvedCredentials;
+    }
+
+    public function isWellFormedWhatsAppAccessToken(mixed $accessToken): bool
+    {
+        return is_string($accessToken)
+            && mb_strlen($accessToken) >= 50
+            && str_starts_with($accessToken, 'EAA');
+    }
+
+    /**
+     * @param  array<string, mixed>  $tenantCredentials
+     * @param  array<string, string>  $legacyAttributeMap
+     */
+    private function resolveWhatsAppAccessToken(
+        Hospital $hospital,
+        array &$tenantCredentials,
+        array $legacyAttributeMap,
+    ): void {
+        $integrationToken = $tenantCredentials['access_token'] ?? null;
+        $hasIntegrationToken = array_key_exists('access_token', $tenantCredentials)
+            && $integrationToken !== null;
+        if ($hasIntegrationToken) {
+            if ($this->isWellFormedWhatsAppAccessToken($integrationToken)) {
+                return;
+            }
+
+            throw MissingProviderCredentialsException::malformedAccessToken(
+                $hospital,
+                'WhatsApp',
+                'integration credentials',
+            );
+        }
+
+        $legacyAttribute = $legacyAttributeMap['access_token'] ?? null;
+        $legacyToken = $legacyAttribute === null
+            ? null
+            : $hospital->getAttribute($legacyAttribute);
+        $hasLegacyToken = $legacyAttribute !== null && $legacyToken !== null;
+
+        if ($this->isWellFormedWhatsAppAccessToken($legacyToken)) {
+            $tenantCredentials['access_token'] = $legacyToken;
+
+            return;
+        }
+
+        if ($hasLegacyToken) {
+            throw MissingProviderCredentialsException::malformedAccessToken(
+                $hospital,
+                'WhatsApp',
+                'legacy hospital column',
+            );
+        }
+
+        unset($tenantCredentials['access_token']);
     }
 }

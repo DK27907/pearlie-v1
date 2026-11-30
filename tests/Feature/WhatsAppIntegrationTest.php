@@ -49,9 +49,10 @@ class WhatsAppIntegrationTest extends TestCase
     public function test_whatsapp_message_uses_the_configured_access_token(): void
     {
         app()->instance('currentHospital', Hospital::factory()->create());
+        $accessToken = $this->validWhatsAppAccessToken();
 
         config([
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => $accessToken,
             'whatsapp.phone_number_id' => 'test-phone-number-id',
             'whatsapp.api_version' => 'v20.0',
         ]);
@@ -63,18 +64,19 @@ class WhatsAppIntegrationTest extends TestCase
         $result = app(WhatsAppService::class)->sendMessage('254712345678', 'Test message');
 
         $this->assertTrue($result['success']);
-        Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'Bearer test-token'));
+        Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
     public function test_whatsapp_message_uses_the_hospital_phone_id_when_saved_credentials_are_stale(): void
     {
+        $accessToken = $this->validWhatsAppAccessToken();
         $hospital = Hospital::factory()->create([
             'whatsapp_phone_number_id' => 'canonical-phone-id',
         ]);
         app()->instance('currentHospital', $hospital);
         app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', [
             'phone_number_id' => 'stale-phone-id',
-            'access_token' => 'test-token',
+            'access_token' => $accessToken,
             'app_secret' => 'webhook-secret',
         ]);
         $hospital->forceFill(['whatsapp_phone_number_id' => 'canonical-phone-id'])->save();
@@ -88,13 +90,14 @@ class WhatsAppIntegrationTest extends TestCase
 
         $this->assertTrue($result['success']);
         Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v20.0/canonical-phone-id/messages'
-            && $request->hasHeader('Authorization', 'Bearer test-token'));
+            && $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
     public function test_whatsapp_interactive_list_is_bounded_and_uses_quick_reply_values(): void
     {
+        $accessToken = $this->validWhatsAppAccessToken();
         config([
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => $accessToken,
             'whatsapp.phone_number_id' => 'test-phone-number-id',
             'whatsapp.api_version' => 'v20.0',
         ]);
@@ -125,8 +128,9 @@ class WhatsAppIntegrationTest extends TestCase
 
     public function test_whatsapp_yes_no_replies_use_interactive_buttons(): void
     {
+        $accessToken = $this->validWhatsAppAccessToken();
         config([
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => $accessToken,
             'whatsapp.phone_number_id' => 'test-phone-number-id',
             'whatsapp.api_version' => 'v20.0',
         ]);
@@ -311,8 +315,9 @@ class WhatsAppIntegrationTest extends TestCase
     public function test_whatsapp_typing_indicator_is_sent_with_the_read_receipt(): void
     {
         app()->instance('currentHospital', Hospital::factory()->create());
+        $accessToken = $this->validWhatsAppAccessToken();
         config([
-            'whatsapp.access_token' => 'test-token',
+            'whatsapp.access_token' => $accessToken,
             'whatsapp.phone_number_id' => 'test-phone-number-id',
             'whatsapp.api_version' => 'v20.0',
         ]);
@@ -410,5 +415,10 @@ class WhatsAppIntegrationTest extends TestCase
         ]);
 
         return $hospital;
+    }
+
+    private function validWhatsAppAccessToken(): string
+    {
+        return 'EAA'.str_repeat('A', 60);
     }
 }

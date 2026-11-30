@@ -15,10 +15,11 @@ class NotificationServiceIntegrationTest extends TestCase
     public function test_send_whatsapp_when_credentials_present()
     {
         app()->instance('currentHospital', Hospital::factory()->create());
+        $accessToken = 'EAA'.str_repeat('A', 60);
 
         config([
             'whatsapp.phone_number_id' => '12345',
-            'whatsapp.access_token' => 'test-access-token',
+            'whatsapp.access_token' => $accessToken,
         ]);
         Http::preventStrayRequests();
         Http::fake([
