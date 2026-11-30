@@ -46,10 +46,13 @@ class ChatLanguageDetectorTest extends TestCase
     public function test_detects_mixed_sheng_and_english_as_swahili_with_confidence(): void
     {
         $message = 'Niaje, confirm hii appointment';
+        $englishHeavySheng = 'Niaje, can you please confirm my appointment tomorrow?';
 
         $this->assertSame('sw', $this->detector->detectLanguage($message));
         $this->assertTrue($this->detector->hasConfidentLanguageSignal($message));
         $this->assertTrue($this->detector->hasConfidentLanguageSignal('Mbogi'));
+        $this->assertSame('sw', $this->detector->detectLanguage($englishHeavySheng));
+        $this->assertTrue($this->detector->hasConfidentLanguageSignal($englishHeavySheng));
     }
 
     public function test_only_confident_language_evidence_is_reported(): void

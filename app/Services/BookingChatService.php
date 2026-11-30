@@ -95,6 +95,7 @@ class BookingChatService
         private readonly AppointmentLifecycleService $appointmentLifecycle,
         private readonly ChatLanguageDetector $languageDetector,
         private readonly AppointmentFollowUpService $appointmentFollowUps,
+        private readonly SmsService $sms,
     ) {}
 
     /**
@@ -3132,6 +3133,12 @@ class BookingChatService
         ) {
             return 'reset';
         }
+        if ($state === self::STATE_CONFIRMING && preg_match('/^\s*1\s*$/u', $normalized) === 1) {
+            return 'yes';
+        }
+        if ($state === self::STATE_CONFIRMING && preg_match('/^\s*(?:2|hapana)\b/u', $normalized) === 1) {
+            return 'no';
+        }
         if ($state !== self::STATE_IDLE
             && preg_match('/\b(cancel|never mind|nevermind|hapana|stop booking|forget it|don\'t|stop)\b/u', $normalized)
         ) {
@@ -4705,11 +4712,15 @@ class BookingChatService
             ? CarbonImmutable::parse($appointment->slot_start_time)->format('g:i A')
             : ($isSwahili ? 'Itapangwa' : 'To be arranged');
         $location = trim(implode(', ', array_filter([$hospital->name, $hospital->address])));
-        $reminder = $hospital->reminder_enabled
+        $reminder = $hospital->reminder_enabled && $this->sms->isConfigured()
             ? ($isSwahili
                 ? sprintf('Ujumbe wa SMS utakutumwa saa %d kabla ya miadi.', (int) ($hospital->reminder_hours_before ?? 24))
                 : sprintf('An SMS reminder is scheduled %d hours before your appointment.', (int) ($hospital->reminder_hours_before ?? 24)))
-            : ($isSwahili ? 'Ujumbe wa SMS wa ukumbusho umezimwa kwa sasa.' : 'SMS reminders are currently disabled.');
+            : ($hospital->reminder_enabled
+                ? ($isSwahili
+                    ? 'Kwa sasa, hakuna ukumbusho wa SMS uliopangwa. Tafadhali hifadhi taarifa hizi za miadi.'
+                    : 'No SMS reminder is scheduled right now. Please save these appointment details.')
+                : ($isSwahili ? 'Ujumbe wa SMS wa ukumbusho umezimwa kwa sasa.' : 'SMS reminders are currently disabled.'));
 
         return implode("\n", [
             $isSwahili ? 'Miadi yako imethibitishwa.' : 'Your appointment is confirmed.',

@@ -34,6 +34,11 @@ class ChatLanguageDetector
 
     public function detectLanguage(string $message): string
     {
+        $tokens = $this->tokens($message);
+        if (array_intersect($tokens, self::STRONG_SWAHILI_CUES) !== []) {
+            return 'sw';
+        }
+
         [$swahiliScore, $englishScore] = $this->scores($message);
 
         return $swahiliScore > $englishScore ? 'sw' : 'en';
@@ -42,10 +47,10 @@ class ChatLanguageDetector
     public function hasConfidentLanguageSignal(string $message): bool
     {
         [$swahiliScore, $englishScore] = $this->scores($message);
-        preg_match_all('/[\pL\pN]+/u', mb_strtolower(trim($message)), $matches);
-        $tokens = $matches[0];
+        $tokens = $this->tokens($message);
         $swahiliIndicators = array_intersect($tokens, self::SWAHILI_WORDS);
         $englishIndicators = array_intersect($tokens, self::ENGLISH_WORDS);
+        $hasStrongSwahiliCue = array_intersect($tokens, self::STRONG_SWAHILI_CUES) !== [];
         $isSingleWordCue = count($tokens) === 1
             && (in_array($tokens[0], self::STRONG_SWAHILI_CUES, true)
                 || in_array($tokens[0], self::STRONG_ENGLISH_CUES, true));
@@ -54,7 +59,7 @@ class ChatLanguageDetector
             ? count($swahiliIndicators)
             : count($englishIndicators);
 
-        return $isSingleWordCue || (count($tokens) >= 2
+        return $hasStrongSwahiliCue || $isSingleWordCue || (count($tokens) >= 2
             && abs($swahiliScore - $englishScore) >= 2
             && $winningSignalCount >= 2);
     }
@@ -64,8 +69,7 @@ class ChatLanguageDetector
      */
     private function scores(string $message): array
     {
-        preg_match_all('/[\pL\pN]+/u', mb_strtolower(trim($message)), $matches);
-        $tokens = $matches[0];
+        $tokens = $this->tokens($message);
         $swahiliWords = array_intersect($tokens, self::SWAHILI_WORDS);
         $englishWords = array_intersect($tokens, self::ENGLISH_WORDS);
         $strongSwahiliCues = array_intersect($tokens, self::STRONG_SWAHILI_CUES);
@@ -74,5 +78,15 @@ class ChatLanguageDetector
             count($swahiliWords) * 3 + count($strongSwahiliCues) * 6,
             count($englishWords) * 2,
         ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function tokens(string $message): array
+    {
+        preg_match_all('/[\pL\pN]+/u', mb_strtolower(trim($message)), $matches);
+
+        return $matches[0];
     }
 }

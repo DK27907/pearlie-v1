@@ -13,8 +13,10 @@ class NotificationService
 {
     private readonly ProviderCredentialResolver $credentialResolver;
 
-    public function __construct(?ProviderCredentialResolver $credentialResolver = null)
-    {
+    public function __construct(
+        ?ProviderCredentialResolver $credentialResolver = null,
+        private readonly ?IntegrationCredentialValidator $credentialValidator = null,
+    ) {
         $this->credentialResolver = $credentialResolver
             ?? new ProviderCredentialResolver(new HospitalSettings);
     }
@@ -319,9 +321,27 @@ class NotificationService
             return false;
         }
 
-        return match ((string) ($smsConfig['provider'] ?? '')) {
-            'africastalking' => filled($smsConfig['username'] ?? null)
-                && filled($smsConfig['api_key'] ?? null),
+        $provider = (string) ($smsConfig['provider'] ?? '');
+        $credentialKeys = match ($provider) {
+            'africastalking' => ['username', 'api_key'],
+            'twilio' => ['account_sid', 'auth_token', 'twilio_api_key', 'api_secret', 'from_number'],
+            default => [],
+        };
+        $validationErrors = ($this->credentialValidator ?? new IntegrationCredentialValidator)
+            ->errors('sms', array_intersect_key($smsConfig, array_flip($credentialKeys)));
+
+        if ($validationErrors !== []) {
+            Log::warning('SMS credentials are not ready for reminders.', [
+                'hospital_id' => hospital()?->id,
+                'provider' => $provider,
+                'invalid_fields' => array_keys($validationErrors),
+            ]);
+
+            return false;
+        }
+
+        return match ($provider) {
+            'africastalking' => filled($smsConfig['username'] ?? null) && filled($smsConfig['api_key'] ?? null),
             'twilio' => $this->missingTwilioCredentials($smsConfig) === [],
             default => false,
         };

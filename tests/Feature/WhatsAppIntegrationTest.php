@@ -269,6 +269,33 @@ class WhatsAppIntegrationTest extends TestCase
                                     'button_reply' => ['id' => 'manage_appointment', 'title' => 'Reschedule'],
                                 ],
                             ],
+                            [
+                                'id' => 'wamid.confirm-yes-button',
+                                'from' => '254712345678',
+                                'type' => 'interactive',
+                                'interactive' => [
+                                    'type' => 'button_reply',
+                                    'button_reply' => ['id' => 'confirm_yes', 'title' => 'Yes'],
+                                ],
+                            ],
+                            [
+                                'id' => 'wamid.yes-title-button',
+                                'from' => '254712345678',
+                                'type' => 'interactive',
+                                'interactive' => [
+                                    'type' => 'button_reply',
+                                    'button_reply' => ['id' => 'button_1', 'title' => 'Yes'],
+                                ],
+                            ],
+                            [
+                                'id' => 'wamid.confirm-no-button',
+                                'from' => '254712345678',
+                                'type' => 'interactive',
+                                'interactive' => [
+                                    'type' => 'button_reply',
+                                    'button_reply' => ['id' => 'confirm_no', 'title' => 'No'],
+                                ],
+                            ],
                         ],
                     ],
                 ]],
@@ -286,6 +313,12 @@ class WhatsAppIntegrationTest extends TestCase
             && $job->message === '1'
             && $job->messageType === 'interactive');
         Queue::assertPushed(ProcessWhatsAppInboundMessage::class, fn (ProcessWhatsAppInboundMessage $job): bool => $job->providerMessageId === 'wamid.reschedule-button'
+            && $job->message === '2');
+        Queue::assertPushed(ProcessWhatsAppInboundMessage::class, fn (ProcessWhatsAppInboundMessage $job): bool => $job->providerMessageId === 'wamid.confirm-yes-button'
+            && $job->message === '1');
+        Queue::assertPushed(ProcessWhatsAppInboundMessage::class, fn (ProcessWhatsAppInboundMessage $job): bool => $job->providerMessageId === 'wamid.yes-title-button'
+            && $job->message === '1');
+        Queue::assertPushed(ProcessWhatsAppInboundMessage::class, fn (ProcessWhatsAppInboundMessage $job): bool => $job->providerMessageId === 'wamid.confirm-no-button'
             && $job->message === '2');
     }
 
