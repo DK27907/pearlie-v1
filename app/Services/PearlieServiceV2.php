@@ -158,6 +158,7 @@ class PearlieServiceV2
             : [];
 
         // 3) Call Groq
+        $groqStartedAt = microtime(true);
         try {
             $messages = array_merge([
                 ['role' => 'system', 'content' => $this->getSystemPrompt()],
@@ -173,6 +174,12 @@ class PearlieServiceV2
                 'messages' => $messages,
                 'temperature' => 0.0,
                 'max_tokens' => 400,
+            ]);
+            Log::info('Groq chat completion timing.', [
+                'model' => $this->model,
+                'duration_ms' => round((microtime(true) - $groqStartedAt) * 1000, 2),
+                'http_status' => $response->status(),
+                'successful' => $response->successful(),
             ]);
 
             $response->throw();
@@ -213,7 +220,10 @@ class PearlieServiceV2
             ];
 
         } catch (Exception $e) {
-            Log::error('Groq API Error: '.$e->getMessage());
+            Log::error('Groq API Error: '.$e->getMessage(), [
+                'model' => $this->model,
+                'duration_ms' => round((microtime(true) - $groqStartedAt) * 1000, 2),
+            ]);
 
             $fallback = $this->isCorrectionMessage($message)
                 ? $this->correctionResponse($message)
@@ -1026,9 +1036,9 @@ class PearlieServiceV2
         $hospitalWebsite = $hospital ? $hospital->website : pearlie_config('hospital.website', '');
         $assistantName = $hospital?->chatbotName() ?? 'Assistant';
         $languageInstruction = match ($this->responseLanguage) {
-            'sw' => 'The current conversation language is Swahili. Reply in Swahili, including for short or ambiguous follow-up messages.',
-            'en' => 'The current conversation language is English. Reply in English, including for short or ambiguous follow-up messages.',
-            default => 'Detect the language of the user’s message automatically and reply in that language.',
+            'sw' => 'The current conversation language is Swahili or Kenyan Sheng. Reply in natural Swahili, or mirror the user’s Swahili-English/Sheng mix when present. Do not force formal Swahili when the user writes in Sheng.',
+            'en' => 'The current conversation language is English. Reply in English unless the latest message clearly uses Swahili or Kenyan Sheng; mirror a mixed-language message naturally.',
+            default => 'Detect the user’s language. Reply in natural Swahili when they write in Swahili, mirror their Kenyan Sheng-English mix when they use Sheng, and otherwise reply in English.',
         };
         $profileContext = json_encode([
             'name' => $this->patientName,

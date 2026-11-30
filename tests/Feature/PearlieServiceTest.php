@@ -122,15 +122,19 @@ class PearlieServiceTest extends TestCase
 
         Http::assertSent(fn ($request): bool => str_contains(
             $request['messages'][0]['content'],
-            'The current conversation language is Swahili.',
+            'The current conversation language is Swahili or Kenyan Sheng.',
         ));
         Http::assertSent(fn ($request): bool => str_contains(
             $request['messages'][0]['content'],
-            'The current conversation language is English.',
+            'mirror the user’s Swahili-English/Sheng mix when present.',
         ));
         Http::assertSent(fn ($request): bool => str_contains(
             $request['messages'][0]['content'],
-            'Detect the language of the user’s message automatically and reply in that language.',
+            'The current conversation language is English. Reply in English unless the latest message clearly uses Swahili or Kenyan Sheng;',
+        ));
+        Http::assertSent(fn ($request): bool => str_contains(
+            $request['messages'][0]['content'],
+            'Detect the user’s language. Reply in natural Swahili when they write in Swahili,',
         ));
         Http::assertSentCount(3);
     }

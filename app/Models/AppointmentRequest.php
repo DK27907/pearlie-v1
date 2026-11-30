@@ -128,6 +128,7 @@ class AppointmentRequest extends Model
         'paid_at' => 'datetime',
         'status_updated_at' => 'datetime',
         'confirmed_by_doctor_at' => 'datetime',
+        'patient_confirmed_at' => 'datetime',
         'marked_no_show_at' => 'datetime',
         'cancelled_at' => 'datetime',
         'forfeited_amount' => 'decimal:2',

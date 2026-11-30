@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Exceptions\MissingProviderCredentialsException;
+use App\Models\AnnouncementRecipient;
 use App\Models\AppointmentRequest;
 use App\Models\Hospital;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -170,5 +172,118 @@ class AppointmentFollowUpService
 
             return 'We appreciate your feedback. Have a great day!';
         });
+    }
+
+    public function findRecentReminderAppointment(
+        Hospital $hospital,
+        string $channel,
+        string $profileIdentity,
+    ): ?AppointmentRequest {
+        if ($channel !== 'whatsapp') {
+            return null;
+        }
+
+        $normalizedIdentity = $this->normalizePhone($profileIdentity);
+        if ($normalizedIdentity === '') {
+            return null;
+        }
+
+        $recipients = AnnouncementRecipient::query()
+            ->where('delivery_status', 'sent')
+            ->whereNotNull('sent_at')
+            ->where('sent_at', '>=', now()->subDays(7))
+            ->whereHas('announcement', static function ($query) use ($hospital): void {
+                $query->where('hospital_id', $hospital->id)
+                    ->where('type', 'reminder')
+                    ->where('channel', 'whatsapp')
+                    ->where('status', 'sent');
+            })
+            ->orderByDesc('sent_at')
+            ->orderByDesc('id')
+            ->limit(20)
+            ->get();
+
+        foreach ($recipients as $recipient) {
+            if ($this->normalizePhone($recipient->recipient_phone) !== $normalizedIdentity) {
+                continue;
+            }
+
+            $appointment = AppointmentRequest::query()
+                ->where('hospital_id', $hospital->id)
+                ->whereKey($recipient->appointment_request_id)
+                ->where('status', AppointmentRequest::STATUS_CONFIRMED)
+                ->whereDate('preferred_date', '>=', today())
+                ->first();
+
+            if ($appointment === null) {
+                return null;
+            }
+
+            return $this->isUpcoming($appointment)
+                && $this->normalizePhone((string) $appointment->phone) === $normalizedIdentity
+                ? $appointment
+                : null;
+        }
+
+        return null;
+    }
+
+    public function matchesWhatsAppPhone(string $storedPhone, string $profileIdentity): bool
+    {
+        $normalizedStoredPhone = $this->normalizePhone($storedPhone);
+
+        return $normalizedStoredPhone !== ''
+            && $normalizedStoredPhone === $this->normalizePhone($profileIdentity);
+    }
+
+    public function confirmPatientAttendance(AppointmentRequest $appointment): bool
+    {
+        return DB::transaction(function () use ($appointment): bool {
+            $lockedAppointment = AppointmentRequest::withoutGlobalScopes()
+                ->where('hospital_id', $appointment->hospital_id)
+                ->whereKey($appointment->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($lockedAppointment === null
+                || $lockedAppointment->status !== AppointmentRequest::STATUS_CONFIRMED
+                || ! $this->isUpcoming($lockedAppointment)
+            ) {
+                return false;
+            }
+
+            if ($lockedAppointment->patient_confirmed_at === null) {
+                $lockedAppointment->forceFill(['patient_confirmed_at' => now()])->save();
+            }
+
+            return true;
+        });
+    }
+
+    private function normalizePhone(string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', $phone) ?? '';
+
+        if (str_starts_with($digits, '0')) {
+            return '254'.substr($digits, 1);
+        }
+
+        if (str_starts_with($digits, '7') && strlen($digits) === 9) {
+            return '254'.$digits;
+        }
+
+        return $digits;
+    }
+
+    private function isUpcoming(AppointmentRequest $appointment): bool
+    {
+        if ($appointment->preferred_date === null || blank($appointment->slot_start_time)) {
+            return false;
+        }
+
+        return CarbonImmutable::parse(
+            $appointment->preferred_date->toDateString().' '.$appointment->slot_start_time,
+            config('app.timezone'),
+        )->isAfter(now());
     }
 }

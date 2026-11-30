@@ -317,6 +317,24 @@ class BookingChatService
             );
         }
 
+        if ($sessionExpired || in_array($state['state'], [
+            self::STATE_IDLE,
+            self::STATE_COMPLETED,
+            self::STATE_CANCELLED,
+        ], true)) {
+            $reminderResponse = $this->handleReminderReply(
+                $sessionId,
+                $channel,
+                $message,
+                $hospital,
+                $profileIdentity,
+                $state,
+            );
+            if ($reminderResponse !== null) {
+                return $reminderResponse;
+            }
+        }
+
         if ($sessionExpired) {
             $state = $this->emptyState(
                 language: $state['language'],
@@ -801,6 +819,7 @@ class BookingChatService
             self::STATE_LIFECYCLE_RESCHEDULE_CONFIRM,
         ], true)) {
             return $this->handleAppointmentLifecycleState(
+                $channelId,
                 $sessionId,
                 $channel,
                 $message,
@@ -811,6 +830,7 @@ class BookingChatService
 
         if (in_array($intent, ['cancel_appointment', 'reschedule_appointment'], true)) {
             return $this->beginAppointmentLifecycle(
+                $channelId,
                 $sessionId,
                 $channel,
                 $message,
@@ -2771,6 +2791,127 @@ class BookingChatService
         return $sessionLanguage;
     }
 
+    /**
+     * @param  array<string, mixed>  $state
+     */
+    private function handleReminderReply(
+        string $sessionId,
+        string $channel,
+        string $message,
+        Hospital $hospital,
+        string $profileIdentity,
+        array $state,
+    ): ?ChatResponse {
+        $normalizedMessage = mb_strtolower(trim($message));
+        $action = match ($normalizedMessage) {
+            '1', 'yes', 'y', 'ndio', 'ndiyo', 'sawa' => 'confirm',
+            '2', 'no', 'n', 'hapana' => 'reschedule',
+            default => null,
+        };
+        $isNumberChoice = in_array($normalizedMessage, ['1', '2'], true);
+        if ($action === null && ! $isNumberChoice) {
+            return null;
+        }
+
+        $appointment = $this->appointmentFollowUps->findRecentReminderAppointment(
+            $hospital,
+            $channel,
+            $profileIdentity,
+        );
+        if ($appointment === null) {
+            if (! $isNumberChoice) {
+                return null;
+            }
+
+            $language = $state['language'];
+            $clarification = $language === self::LANGUAGE_SWAHILI
+                ? 'Sijaona ujumbe wa hivi karibuni wa kukukumbusha miadi kwenye nambari hii. Ungependa kuthibitisha au kubadilisha miadi ipi?'
+                : "I couldn't find a recent appointment reminder linked to this WhatsApp number. Which appointment would you like to confirm or reschedule?";
+
+            return $this->respond(
+                $sessionId,
+                $channel,
+                $message,
+                $clarification,
+                $this->emptyState(language: $language, stateVersion: $state['state_version']),
+                source: 'appointment_reminder_clarification',
+            );
+        }
+
+        if ($action === 'confirm') {
+            if (! $this->appointmentFollowUps->confirmPatientAttendance($appointment)) {
+                $unavailableMessage = $state['language'] === self::LANGUAGE_SWAHILI
+                    ? 'Samahani, sikuweza kuthibitisha miadi hii. Tafadhali wasiliana na hospitali kwa usaidizi.'
+                    : 'Sorry, I could not confirm this appointment. Please contact the hospital for help.';
+
+                return $this->respond(
+                    $sessionId,
+                    $channel,
+                    $message,
+                    $unavailableMessage,
+                    $this->emptyState(language: $state['language'], stateVersion: $state['state_version']),
+                    (int) $appointment->id,
+                    source: 'appointment_reminder_confirmation_unavailable',
+                );
+            }
+
+            $appointmentDate = $appointment->preferred_date?->format('d/m/Y') ?? '';
+            $appointmentTime = filled($appointment->slot_start_time)
+                ? CarbonImmutable::parse($appointment->slot_start_time)->format('g:i A')
+                : '';
+            $confirmation = $state['language'] === self::LANGUAGE_SWAHILI
+                ? sprintf('Asante, tumerekodi uthibitisho wako wa miadi ya %s saa %s. Tutakuona hivi karibuni.', $appointmentDate, $appointmentTime)
+                : sprintf("Thanks, I've recorded your confirmation for %s at %s. We look forward to seeing you.", $appointmentDate, $appointmentTime);
+
+            return $this->respond(
+                $sessionId,
+                $channel,
+                $message,
+                $confirmation,
+                $this->emptyState(language: $state['language'], stateVersion: $state['state_version']),
+                (int) $appointment->id,
+                source: 'appointment_reminder_confirmation',
+            );
+        }
+
+        if (! $this->appointmentPolicy->evaluate($appointment)->canReschedule) {
+            $unavailableMessage = $state['language'] === self::LANGUAGE_SWAHILI
+                ? 'Samahani, muda wa kubadilisha miadi hii umepita kulingana na sera ya hospitali. Tafadhali wasiliana na hospitali kwa usaidizi.'
+                : 'Sorry, this appointment is inside the hospital rescheduling cutoff. Please contact the hospital for help.';
+
+            return $this->respond(
+                $sessionId,
+                $channel,
+                $message,
+                $unavailableMessage,
+                $this->emptyState(language: $state['language'], stateVersion: $state['state_version']),
+                (int) $appointment->id,
+                source: 'appointment_reminder_reschedule_unavailable',
+            );
+        }
+
+        $state = $this->emptyState(
+            self::STATE_LIFECYCLE_RESCHEDULE_DATE,
+            $state['language'],
+            $state['state_version'],
+        );
+        $state['lifecycle_action'] = 'reschedule';
+        $state['lifecycle_appointment_id'] = (int) $appointment->id;
+        $prompt = $state['language'] === self::LANGUAGE_SWAHILI
+            ? 'Ni tarehe gani mpya ungependa? Tumia DD/MM/YYYY (mfano 15/10/2026), YYYY-MM-DD, au sema "kesho".'
+            : 'What new date would you prefer? Use DD/MM/YYYY (e.g. 15/10/2026), YYYY-MM-DD, or say "tomorrow".';
+
+        return $this->respond(
+            $sessionId,
+            $channel,
+            $message,
+            $prompt,
+            $state,
+            (int) $appointment->id,
+            source: 'appointment_reminder_reschedule',
+        );
+    }
+
     private function extractTime(string $message): ?string
     {
         $normalized = $this->normalizeSwahiliTime(trim($message));
@@ -3141,6 +3282,7 @@ class BookingChatService
      * @param  array<string, mixed>  $state
      */
     private function beginAppointmentLifecycle(
+        string $channelId,
         string $sessionId,
         string $channel,
         string $message,
@@ -3215,6 +3357,7 @@ class BookingChatService
 
         if ($eligible->count() === 1) {
             return $this->selectLifecycleAppointment(
+                $channelId,
                 $sessionId,
                 $channel,
                 $message,
@@ -3243,6 +3386,7 @@ class BookingChatService
      * @param  array<string, mixed>  $state
      */
     private function handleAppointmentLifecycleState(
+        string $channelId,
         string $sessionId,
         string $channel,
         string $message,
@@ -3277,6 +3421,7 @@ class BookingChatService
             }
 
             return $this->selectLifecycleAppointment(
+                $channelId,
                 $sessionId,
                 $channel,
                 $message,
@@ -3306,6 +3451,7 @@ class BookingChatService
 
             if ($eligible->count() === 1) {
                 return $this->selectLifecycleAppointment(
+                    $channelId,
                     $sessionId,
                     $channel,
                     $message,
@@ -3343,7 +3489,7 @@ class BookingChatService
 
         $appointmentId = $state['lifecycle_appointment_id'] ?? null;
         if (! is_int($appointmentId)
-            || ! $this->chatAppointmentIsOwned($appointmentId, $sessionId, $hospital->id)
+            || ! $this->chatAppointmentIsOwned($appointmentId, $sessionId, $hospital->id, $channel, $channelId)
         ) {
             return $this->respond(
                 $sessionId,
@@ -3592,6 +3738,7 @@ class BookingChatService
      * @param  array<string, mixed>  $state
      */
     private function selectLifecycleAppointment(
+        string $channelId,
         string $sessionId,
         string $channel,
         string $message,
@@ -3602,7 +3749,13 @@ class BookingChatService
         $appointment = AppointmentRequest::query()
             ->where('hospital_id', $hospital->id)
             ->find($appointmentId);
-        if (! $appointment || ! $this->chatAppointmentIsOwned($appointmentId, $sessionId, $hospital->id)) {
+        if (! $appointment || ! $this->chatAppointmentIsOwned(
+            $appointmentId,
+            $sessionId,
+            $hospital->id,
+            $channel,
+            $channelId,
+        )) {
             return $this->respond(
                 $sessionId,
                 $channel,
@@ -3646,20 +3799,33 @@ class BookingChatService
         );
     }
 
-    private function chatAppointmentIsOwned(int $appointmentId, string $sessionId, int $hospitalId): bool
-    {
-        $user = auth()->user();
-
-        return AppointmentRequest::query()
+    private function chatAppointmentIsOwned(
+        int $appointmentId,
+        string $sessionId,
+        int $hospitalId,
+        string $channel,
+        string $channelId,
+    ): bool {
+        $appointment = AppointmentRequest::query()
             ->where('hospital_id', $hospitalId)
             ->whereKey($appointmentId)
-            ->where(function ($query) use ($sessionId, $user): void {
-                $query->where('session_id', $sessionId);
-                if ($user instanceof User && (int) $user->hospital_id === (int) hospital()->id) {
-                    $query->orWhere('patient_id', $user->id);
-                }
-            })
-            ->exists();
+            ->first(['id', 'session_id', 'patient_id', 'phone']);
+        if ($appointment === null) {
+            return false;
+        }
+
+        $user = auth()->user();
+        if ($appointment->session_id === $sessionId
+            || ($user instanceof User && (int) $user->hospital_id === $hospitalId && (int) $appointment->patient_id === (int) $user->id)
+        ) {
+            return true;
+        }
+
+        return $channel === 'whatsapp'
+            && $this->appointmentFollowUps->matchesWhatsAppPhone(
+                (string) $appointment->phone,
+                $channelId,
+            );
     }
 
     /**

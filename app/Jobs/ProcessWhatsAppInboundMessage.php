@@ -30,6 +30,9 @@ class ProcessWhatsAppInboundMessage implements ShouldBeUnique, ShouldQueue
         public readonly string $message,
         public readonly ?string $providerMessageId,
         public readonly ?string $receivedAt,
+        public readonly ?float $webhookReceivedAt = null,
+        public readonly ?string $messageType = null,
+        public readonly ?float $dispatchStartedAt = null,
     ) {}
 
     public function uniqueId(): string
@@ -46,6 +49,13 @@ class ProcessWhatsAppInboundMessage implements ShouldBeUnique, ShouldQueue
 
     public function handle(BookingChatService $booking, WhatsAppService $whatsApp): void
     {
+        $jobStartedAt = microtime(true);
+        $chatStartedAt = null;
+        $chatCompletedAt = null;
+        $graphStartedAt = null;
+        $graphCompletedAt = null;
+        $deliverySucceeded = null;
+
         $hospital = Hospital::withoutGlobalScopes()->find($this->hospitalId);
         if (! $hospital) {
             throw new RuntimeException('The WhatsApp message hospital no longer exists.');
@@ -56,19 +66,11 @@ class ProcessWhatsAppInboundMessage implements ShouldBeUnique, ShouldQueue
         app()->instance('currentHospital', $hospital);
 
         try {
-            if ($this->providerMessageId !== null) {
-                try {
-                    $whatsApp->markAsRead($this->providerMessageId, showTypingIndicator: true);
-                } catch (Throwable $exception) {
-                    Log::warning('Unable to show a WhatsApp typing indicator.', [
-                        'hospital_id' => $this->hospitalId,
-                        'provider_message_id' => $this->providerMessageId,
-                        'exception_class' => $exception::class,
-                    ]);
-                }
-            }
-
+            $chatStartedAt = microtime(true);
             $response = $booking->handle($this->from, $this->message, 'whatsapp');
+            $chatCompletedAt = microtime(true);
+
+            $graphStartedAt = microtime(true);
             try {
                 $delivery = match (true) {
                     $response->quickReplies === [] => $whatsApp->sendMessage($this->from, $response->message),
@@ -83,6 +85,7 @@ class ProcessWhatsAppInboundMessage implements ShouldBeUnique, ShouldQueue
                         $response->quickReplies,
                     ),
                 };
+                $deliverySucceeded = (bool) ($delivery['success'] ?? false);
 
                 if (! $delivery['success']) {
                     Log::warning('WhatsApp chat response was not accepted for delivery.', [
@@ -91,18 +94,57 @@ class ProcessWhatsAppInboundMessage implements ShouldBeUnique, ShouldQueue
                     ]);
                 }
             } catch (Throwable $exception) {
+                $deliverySucceeded = false;
                 Log::error('Unable to send a WhatsApp chat response.', [
                     'hospital_id' => $this->hospitalId,
                     'provider_message_id' => $this->providerMessageId,
                     'exception_class' => $exception::class,
                 ]);
+            } finally {
+                $graphCompletedAt = microtime(true);
+            }
+
+            if ($this->providerMessageId !== null) {
+                try {
+                    $whatsApp->markAsRead($this->providerMessageId, showTypingIndicator: false);
+                } catch (Throwable $exception) {
+                    Log::warning('Unable to mark the WhatsApp message as read.', [
+                        'hospital_id' => $this->hospitalId,
+                        'provider_message_id' => $this->providerMessageId,
+                        'exception_class' => $exception::class,
+                    ]);
+                }
             }
         } finally {
+            $jobCompletedAt = microtime(true);
             if ($hadCurrentHospital) {
                 app()->instance('currentHospital', $previousHospital);
             } else {
                 app()->forgetInstance('currentHospital');
             }
+
+            Log::info('WhatsApp round-trip timing.', [
+                'hospital_id' => $this->hospitalId,
+                'message_type' => $this->messageType ?? 'unknown',
+                'provider_message_id' => $this->providerMessageId,
+                'queue_wait_ms' => $this->dispatchStartedAt === null
+                    ? null
+                    : round(($jobStartedAt - $this->dispatchStartedAt) * 1000, 2),
+                'webhook_to_job_start_ms' => $this->webhookReceivedAt === null
+                    ? null
+                    : round(($jobStartedAt - $this->webhookReceivedAt) * 1000, 2),
+                'chat_service_ms' => $chatStartedAt === null || $chatCompletedAt === null
+                    ? null
+                    : round(($chatCompletedAt - $chatStartedAt) * 1000, 2),
+                'outbound_graph_ms' => $graphStartedAt === null || $graphCompletedAt === null
+                    ? null
+                    : round(($graphCompletedAt - $graphStartedAt) * 1000, 2),
+                'webhook_to_graph_ms' => $this->webhookReceivedAt === null || $graphCompletedAt === null
+                    ? null
+                    : round(($graphCompletedAt - $this->webhookReceivedAt) * 1000, 2),
+                'job_total_ms' => round(($jobCompletedAt - $jobStartedAt) * 1000, 2),
+                'delivery_succeeded' => $deliverySucceeded,
+            ]);
         }
     }
 
