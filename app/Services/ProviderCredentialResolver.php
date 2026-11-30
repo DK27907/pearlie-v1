@@ -41,6 +41,7 @@ class ProviderCredentialResolver
 
             if ($isWhatsApp) {
                 $this->resolveWhatsAppAccessToken($hospital, $tenantCredentials, $legacyAttributeMap);
+                $this->resolveWhatsAppPhoneNumberId($hospital, $tenantCredentials, $legacyAttributeMap);
             }
 
             foreach ($legacyAttributeMap as $key => $attribute) {
@@ -162,5 +163,42 @@ class ProviderCredentialResolver
         }
 
         unset($tenantCredentials['access_token']);
+    }
+
+    /**
+     * @param  array<string, mixed>  $tenantCredentials
+     * @param  array<string, string>  $legacyAttributeMap
+     */
+    private function resolveWhatsAppPhoneNumberId(
+        Hospital $hospital,
+        array &$tenantCredentials,
+        array $legacyAttributeMap,
+    ): void {
+        $integrationPhoneNumberId = $tenantCredentials['phone_number_id'] ?? null;
+        if (is_string($integrationPhoneNumberId)
+            && preg_match('/\A\d{5,20}\z/', $integrationPhoneNumberId) === 1
+        ) {
+            return;
+        }
+
+        $legacyAttribute = $legacyAttributeMap['phone_number_id'] ?? null;
+        $legacyPhoneNumberId = $legacyAttribute === null
+            ? null
+            : $hospital->getAttribute($legacyAttribute);
+        if (is_string($legacyPhoneNumberId)
+            && preg_match('/\A\d{5,20}\z/', $legacyPhoneNumberId) === 1
+        ) {
+            if (filled($integrationPhoneNumberId)) {
+                Log::warning('Using the legacy WhatsApp phone number ID because the integration value is malformed.', [
+                    'hospital_id' => $hospital->id,
+                ]);
+            }
+
+            $tenantCredentials['phone_number_id'] = $legacyPhoneNumberId;
+
+            return;
+        }
+
+        unset($tenantCredentials['phone_number_id']);
     }
 }

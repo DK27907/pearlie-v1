@@ -164,7 +164,7 @@ class WhatsAppTokenResolutionTest extends TestCase
         $hospital->integrationCredentials()->create([
             'provider' => HospitalIntegrationCredential::PROVIDER_WHATSAPP,
             'credentials' => [
-                'phone_number_id' => '123456789012345',
+                'phone_number_id' => 'test-phone-id',
                 'access_token' => 'test-access-token',
                 'app_secret' => 'stale-integration-app-secret',
                 'api_version' => 'v21.0',
