@@ -18,8 +18,8 @@ class WhatsAppWebhookTenantTest extends TestCase
 
     public function test_webhook_resolves_the_correct_hospital_by_phone_number_id(): void
     {
-        $pearl = $this->createHospitalWithWhatsAppCredentials('pearl-default-test', '111', 'pearl-app-secret');
-        $demo = $this->createHospitalWithWhatsAppCredentials('demo-test', '222', 'demo-app-secret');
+        $pearl = $this->createHospitalWithWhatsAppCredentials('pearl-default-test', '123456789012345', 'pearl-app-secret-value');
+        $demo = $this->createHospitalWithWhatsAppCredentials('demo-test', '123456789012346', 'demo-app-secret-value');
         app()->instance('currentHospital', $pearl);
         config(['whatsapp.app_secret' => 'global-wrong-secret']);
         Queue::fake([ProcessWhatsAppInboundMessage::class]);
@@ -29,7 +29,7 @@ class WhatsAppWebhookTenantTest extends TestCase
             'entry' => [[
                 'changes' => [[
                     'value' => [
-                        'metadata' => ['phone_number_id' => '222'],
+                        'metadata' => ['phone_number_id' => '123456789012346'],
                         'messages' => [[
                             'from' => '254712345678',
                             'type' => 'text',
@@ -40,7 +40,7 @@ class WhatsAppWebhookTenantTest extends TestCase
             ]],
         ];
         $body = json_encode($payload, JSON_THROW_ON_ERROR);
-        $signature = 'sha256='.hash_hmac('sha256', $body, 'demo-app-secret');
+        $signature = 'sha256='.hash_hmac('sha256', $body, 'demo-app-secret-value');
         $response = $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_HUB_SIGNATURE_256' => $signature,
@@ -75,14 +75,14 @@ class WhatsAppWebhookTenantTest extends TestCase
 
     public function test_webhook_resolves_phone_number_id_from_encrypted_credentials_when_legacy_column_is_empty(): void
     {
-        $hospital = $this->createHospitalWithWhatsAppCredentials('credential-only', null, 'credential-app-secret');
+        $hospital = $this->createHospitalWithWhatsAppCredentials('credential-only', null, 'credential-app-secret-value');
         Queue::fake([ProcessWhatsAppInboundMessage::class]);
         $payload = [
             'object' => 'whatsapp_business_account',
             'entry' => [[
                 'changes' => [[
                     'value' => [
-                        'metadata' => ['phone_number_id' => 'credential-phone-id'],
+                        'metadata' => ['phone_number_id' => '123456789012347'],
                         'messages' => [[
                             'from' => '254712345678',
                             'type' => 'text',
@@ -93,7 +93,7 @@ class WhatsAppWebhookTenantTest extends TestCase
             ]],
         ];
         $body = json_encode($payload, JSON_THROW_ON_ERROR);
-        $signature = 'sha256='.hash_hmac('sha256', $body, 'credential-app-secret');
+        $signature = 'sha256='.hash_hmac('sha256', $body, 'credential-app-secret-value');
 
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
@@ -115,8 +115,8 @@ class WhatsAppWebhookTenantTest extends TestCase
             'whatsapp_phone_number_id' => $legacyPhoneNumberId,
         ]);
         app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', [
-            'phone_number_id' => $legacyPhoneNumberId ?? 'credential-phone-id',
-            'access_token' => $slug.'-access-token',
+            'phone_number_id' => $legacyPhoneNumberId ?? '123456789012347',
+            'access_token' => 'EAA'.str_repeat('T', 60),
             'app_secret' => $appSecret,
         ]);
         if ($legacyPhoneNumberId === null) {

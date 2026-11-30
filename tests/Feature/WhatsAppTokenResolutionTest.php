@@ -10,6 +10,7 @@ use App\Models\HospitalIntegrationCredential;
 use App\Services\BookingChatService;
 use App\Services\Chat\ChatResponse;
 use App\Services\HospitalSettings;
+use App\Services\IntegrationCredentialValidator;
 use App\Services\ProviderCredentialResolver;
 use App\Services\WhatsAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -94,14 +95,14 @@ class WhatsAppTokenResolutionTest extends TestCase
         $hospital = $this->createHospitalWithWhatsAppCredentials(
             $accessToken,
             'demo',
-            'demo-phone-id',
-            'demo-app-secret',
+            '123456789012345',
+            'demo-app-secret-value',
         );
         app()->instance('currentHospital', Hospital::query()->where('slug', 'pearl')->firstOrFail());
         Queue::fake([ProcessWhatsAppInboundMessage::class]);
         Http::preventStrayRequests();
         Http::fake([
-            'https://graph.facebook.com/v21.0/demo-phone-id/messages' => Http::response([
+            'https://graph.facebook.com/v21.0/123456789012345/messages' => Http::response([
                 'messages' => [['id' => 'wamid.outbound-test']],
             ]),
         ]);
@@ -112,7 +113,7 @@ class WhatsAppTokenResolutionTest extends TestCase
             'entry' => [[
                 'changes' => [[
                     'value' => [
-                        'metadata' => ['phone_number_id' => 'demo-phone-id'],
+                        'metadata' => ['phone_number_id' => '123456789012345'],
                         'messages' => [[
                             'from' => '254712345678',
                             'type' => 'text',
@@ -123,7 +124,7 @@ class WhatsAppTokenResolutionTest extends TestCase
             ]],
         ];
         $body = json_encode($payload, JSON_THROW_ON_ERROR);
-        $signature = 'sha256='.hash_hmac('sha256', $body, 'demo-app-secret');
+        $signature = 'sha256='.hash_hmac('sha256', $body, 'demo-app-secret-value');
 
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
@@ -144,7 +145,7 @@ class WhatsAppTokenResolutionTest extends TestCase
 
         Http::assertSentCount(1);
         Http::assertSent(fn (ClientRequest $request): bool => $request->url()
-            === 'https://graph.facebook.com/v21.0/demo-phone-id/messages'
+            === 'https://graph.facebook.com/v21.0/123456789012345/messages'
             && $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
@@ -153,16 +154,11 @@ class WhatsAppTokenResolutionTest extends TestCase
         $hospital = $this->createHospitalWithWhatsAppCredentials(
             'test-access-token',
             'demo',
-            'demo-phone-id',
-            'demo-app-secret',
+            '123456789012345',
+            'demo-app-secret-value',
         );
         $settings = app(HospitalSettings::class)->for($hospital);
-        $settings->setCredential(HospitalIntegrationCredential::PROVIDER_WHATSAPP, [
-            'phone_number_id' => 'demo-phone-id',
-            'app_secret' => 'demo-app-secret',
-            'api_version' => 'v21.0',
-            'access_token' => 'test-access-token',
-        ]);
+        $hospital->forceFill(['whatsapp_access_token' => 'test-access-token'])->save();
         $accessToken = $this->validAccessToken();
 
         putenv('WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT='.$accessToken);
@@ -174,7 +170,7 @@ class WhatsAppTokenResolutionTest extends TestCase
         $hospital->refresh();
         $this->assertSame($accessToken, $credentials['access_token']);
         $this->assertSame($accessToken, $hospital->whatsapp_access_token);
-        $this->assertSame('demo-app-secret', $credentials['app_secret']);
+        $this->assertSame('demo-app-secret-value', $credentials['app_secret']);
         $this->assertSame('v21.0', $credentials['api_version']);
         $this->assertFalse(getenv('WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT') !== false);
 
@@ -192,8 +188,8 @@ class WhatsAppTokenResolutionTest extends TestCase
         $hospital = $this->createHospitalWithWhatsAppCredentials(
             'test-access-token',
             'demo',
-            'demo-phone-id',
-            'demo-app-secret',
+            '123456789012345',
+            'demo-app-secret-value',
         );
         $accessToken = $this->validAccessToken();
         $settings = app(HospitalSettings::class)->for($hospital);
@@ -223,10 +219,11 @@ class WhatsAppTokenResolutionTest extends TestCase
         $hospital = $this->createHospitalWithWhatsAppCredentials(
             'test-access-token',
             'demo',
-            'demo-phone-id',
-            'demo-app-secret',
+            '123456789012345',
+            'demo-app-secret-value',
         );
         $settings = app(HospitalSettings::class)->for($hospital);
+        $hospital->forceFill(['whatsapp_access_token' => 'test-access-token'])->save();
         putenv('WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT');
         unset($_ENV['WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT'], $_SERVER['WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT']);
 
@@ -247,19 +244,33 @@ class WhatsAppTokenResolutionTest extends TestCase
     private function createHospitalWithWhatsAppCredentials(
         mixed $accessToken,
         string $slug = 'token-test-hospital',
-        string $phoneNumberId = 'token-test-phone-id',
-        string $appSecret = 'token-test-app-secret',
+        string $phoneNumberId = '123456789012348',
+        string $appSecret = 'token-test-app-secret-value',
     ): Hospital {
         $hospital = Hospital::factory()->create([
             'slug' => $slug,
             'whatsapp_phone_number_id' => $phoneNumberId,
         ]);
-        app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', [
+        $credentials = [
             'phone_number_id' => $phoneNumberId,
-            'access_token' => $accessToken,
             'app_secret' => $appSecret,
             'api_version' => 'v21.0',
-        ]);
+        ];
+        $validator = app(IntegrationCredentialValidator::class);
+        if ($accessToken !== null && ! $validator->isWellFormedWhatsAppAccessToken($accessToken)) {
+            $hospital->integrationCredentials()->create([
+                'provider' => HospitalIntegrationCredential::PROVIDER_WHATSAPP,
+                'credentials' => [...$credentials, 'access_token' => $accessToken],
+                'is_active' => true,
+            ]);
+            $hospital->forceFill(['whatsapp_app_secret' => $appSecret, 'whatsapp_access_token' => $accessToken])->save();
+        } else {
+            if ($accessToken !== null) {
+                $credentials['access_token'] = $accessToken;
+            }
+
+            app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', $credentials);
+        }
 
         return $hospital;
     }

@@ -192,24 +192,7 @@ class SettingsController extends Controller
     {
         $provider = 'mpesa';
         $settings->for($this->currentHospital());
-        $existing = $settings->credentialForAdminForm($provider)['credentials'];
-        $submitted = $request->validated();
-
-        $merged = [];
-        foreach ($existing as $key => $value) {
-            if ($value !== null && $value !== '') {
-                $merged[$key] = $value;
-            }
-        }
-        foreach ($submitted as $key => $value) {
-            if ($value !== null && $value !== '') {
-                $merged[$key] = $value;
-            }
-        }
-
-        if (! empty($merged)) {
-            $settings->setCredential($provider, $merged);
-        }
+        $settings->mergeAndSetCredential($provider, $request->validated());
 
         return $this->redirectToTab($provider, 'M-Pesa settings saved.');
     }
@@ -218,24 +201,7 @@ class SettingsController extends Controller
     {
         $provider = 'whatsapp';
         $settings->for($this->currentHospital());
-        $existing = $settings->credentialForAdminForm($provider)['credentials'];
-        $submitted = $request->validated();
-
-        $merged = [];
-        foreach ($existing as $key => $value) {
-            if ($value !== null && $value !== '') {
-                $merged[$key] = $value;
-            }
-        }
-        foreach ($submitted as $key => $value) {
-            if ($value !== null && $value !== '') {
-                $merged[$key] = $value;
-            }
-        }
-
-        if (! empty($merged)) {
-            $settings->setCredential($provider, $merged);
-        }
+        $settings->mergeAndSetCredential($provider, $request->validated());
 
         return $this->redirectToTab($provider, 'WhatsApp settings saved.');
     }

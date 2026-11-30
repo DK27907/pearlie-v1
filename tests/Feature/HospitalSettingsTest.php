@@ -115,8 +115,8 @@ class HospitalSettingsTest extends TestCase
     {
         $hospital = Hospital::factory()->create();
         $credentials = [
-            'consumer_key' => 'test-key',
-            'consumer_secret' => 'test-secret',
+            'consumer_key' => 'test-consumer-key',
+            'consumer_secret' => 'test-consumer-secret-value',
             'environment' => 'sandbox',
         ];
         $settings = (new HospitalSettings)->for($hospital);
@@ -136,22 +136,22 @@ class HospitalSettingsTest extends TestCase
     {
         $hospital = Hospital::factory()->create();
         $settings = (new HospitalSettings)->for($hospital);
-        $settings->setCredential('mpesa', ['consumer_key' => 'old-key']);
+        $settings->setCredential('mpesa', ['consumer_key' => 'old-consumer-key']);
 
-        $settings->setCredential('mpesa', ['consumer_key' => 'new-key']);
+        $settings->setCredential('mpesa', ['consumer_key' => 'new-consumer-key']);
 
         $this->assertSame(1, DB::table('hospital_integration_credentials')
             ->where('hospital_id', $hospital->id)
             ->where('provider', HospitalIntegrationCredential::PROVIDER_MPESA)
             ->count());
-        $this->assertSame(['consumer_key' => 'new-key'], $settings->credential('mpesa'));
+        $this->assertSame(['consumer_key' => 'new-consumer-key'], $settings->credential('mpesa'));
     }
 
     public function test_delete_credential_removes_row(): void
     {
         $hospital = Hospital::factory()->create();
         $settings = (new HospitalSettings)->for($hospital);
-        $settings->setCredential('whatsapp', ['access_token' => 'temporary-token']);
+        $settings->setCredential('whatsapp', ['access_token' => 'EAA'.str_repeat('T', 60)]);
 
         $settings->deleteCredential('whatsapp');
 

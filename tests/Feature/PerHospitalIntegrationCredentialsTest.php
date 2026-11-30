@@ -182,20 +182,20 @@ class PerHospitalIntegrationCredentialsTest extends TestCase
         $hospital = Hospital::factory()->create();
         $this->setCurrentHospital($hospital);
         app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', [
-            'phone_number_id' => 'hospital-phone-id',
+            'phone_number_id' => '123456789012345',
             'access_token' => $accessToken,
             'api_version' => 'v99.0',
         ]);
         Http::preventStrayRequests();
         Http::fake([
-            'https://graph.facebook.com/v99.0/hospital-phone-id/messages' => Http::response([
+            'https://graph.facebook.com/v99.0/123456789012345/messages' => Http::response([
                 'messages' => [['id' => 'hospital-message']],
             ]),
         ]);
 
         app(WhatsAppService::class)->sendTemplate('254712345678', 'appointment_update', []);
 
-        Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v99.0/hospital-phone-id/messages'
+        Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v99.0/123456789012345/messages'
             && $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
@@ -499,7 +499,7 @@ class PerHospitalIntegrationCredentialsTest extends TestCase
             'consumer_key' => 'tenant-key',
             'consumer_secret' => 'tenant-secret',
             'shortcode' => '123456',
-            'passkey' => 'tenant-passkey',
+            'passkey' => 'tenant-passkey-value-123',
         ]);
         config([
             'app.env' => 'production',

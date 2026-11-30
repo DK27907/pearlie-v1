@@ -139,8 +139,8 @@ class MessagingProviderTest extends TestCase
             HospitalIntegrationCredential::PROVIDER_SMS,
             [
                 'provider' => 'twilio',
-                'account_sid' => 'ACtest',
-                'auth_token' => 'test-token',
+                'account_sid' => 'AC'.str_repeat('a', 32),
+                'auth_token' => str_repeat('t', 32),
                 'from_number' => '+15005550006',
             ],
         );
@@ -333,7 +333,7 @@ class MessagingProviderTest extends TestCase
         (new HospitalSettings)->for($hospital)->setCredential(
             HospitalIntegrationCredential::PROVIDER_WHATSAPP,
             [
-                'phone_number_id' => 'test-phone-number-id',
+                'phone_number_id' => '123456789012345',
                 'access_token' => $this->validWhatsAppAccessToken(),
                 'api_version' => 'v20.0',
             ],

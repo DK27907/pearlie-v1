@@ -21,23 +21,26 @@ class WhatsAppIntegrationTest extends TestCase
 
     public function test_webhook_verification(): void
     {
-        config(['whatsapp.verify_token' => 'verify-secret']);
+        $hospital = Hospital::factory()->create();
+        app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', [
+            'verify_token' => 'verify-secret',
+        ]);
 
-        $this->get('/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=verify-secret&hub.challenge=challenge-123')
+        $this->get('/api/whatsapp/webhook?hub_mode=subscribe&hub_verify_token=verify-secret&hub_challenge=challenge-123')
             ->assertOk()
             ->assertSeeText('challenge-123');
     }
 
     public function test_webhook_rejects_invalid_signature(): void
     {
-        $this->createWhatsAppWebhookHospital('invalid-signature-phone-id', 'webhook-secret');
+        $this->createWhatsAppWebhookHospital('123456789012345', 'webhook-secret-value');
 
         $this->postJson('/api/whatsapp/webhook', [
             'object' => 'whatsapp_business_account',
             'entry' => [[
                 'changes' => [[
                     'value' => [
-                        'metadata' => ['phone_number_id' => 'invalid-signature-phone-id'],
+                        'metadata' => ['phone_number_id' => '123456789012345'],
                     ],
                 ]],
             ]],
@@ -67,19 +70,19 @@ class WhatsAppIntegrationTest extends TestCase
         Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
-    public function test_whatsapp_message_uses_the_hospital_phone_id_when_saved_credentials_are_stale(): void
+    public function test_whatsapp_message_uses_the_integration_phone_id_when_sources_disagree(): void
     {
         $accessToken = $this->validWhatsAppAccessToken();
         $hospital = Hospital::factory()->create([
-            'whatsapp_phone_number_id' => 'canonical-phone-id',
+            'whatsapp_phone_number_id' => '123456789012346',
         ]);
         app()->instance('currentHospital', $hospital);
         app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', [
-            'phone_number_id' => 'stale-phone-id',
+            'phone_number_id' => '123456789012347',
             'access_token' => $accessToken,
-            'app_secret' => 'webhook-secret',
+            'app_secret' => 'webhook-secret-value',
         ]);
-        $hospital->forceFill(['whatsapp_phone_number_id' => 'canonical-phone-id'])->save();
+        $hospital->forceFill(['whatsapp_phone_number_id' => '123456789012346'])->save();
         config(['whatsapp.api_version' => 'v20.0']);
         Http::preventStrayRequests();
         Http::fake([
@@ -89,7 +92,7 @@ class WhatsAppIntegrationTest extends TestCase
         $result = app(WhatsAppService::class)->sendMessage('254712345678', 'Test message');
 
         $this->assertTrue($result['success']);
-        Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v20.0/canonical-phone-id/messages'
+        Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v20.0/123456789012347/messages'
             && $request->hasHeader('Authorization', 'Bearer '.$accessToken));
     }
 
@@ -157,14 +160,14 @@ class WhatsAppIntegrationTest extends TestCase
 
     public function test_whatsapp_webhook_passes_interactive_list_reply_id_to_booking_flow(): void
     {
-        $this->createWhatsAppWebhookHospital('phone-number-id', 'webhook-secret');
+        $this->createWhatsAppWebhookHospital('123456789012346', 'webhook-secret-value');
         Queue::fake();
         $payload = [
             'object' => 'whatsapp_business_account',
             'entry' => [[
                 'changes' => [[
                     'value' => [
-                        'metadata' => ['phone_number_id' => 'phone-number-id'],
+                        'metadata' => ['phone_number_id' => '123456789012346'],
                         'messages' => [[
                             'id' => 'wamid.interactive-42',
                             'from' => '254712345678',
@@ -179,7 +182,7 @@ class WhatsAppIntegrationTest extends TestCase
             ]],
         ];
         $body = json_encode($payload, JSON_THROW_ON_ERROR);
-        $signature = 'sha256='.hash_hmac('sha256', $body, 'webhook-secret');
+        $signature = 'sha256='.hash_hmac('sha256', $body, 'webhook-secret-value');
 
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
@@ -193,14 +196,14 @@ class WhatsAppIntegrationTest extends TestCase
 
     public function test_whatsapp_webhook_queues_button_and_template_replies_for_chat_processing(): void
     {
-        $this->createWhatsAppWebhookHospital('phone-number-id', 'webhook-secret');
+        $this->createWhatsAppWebhookHospital('123456789012346', 'webhook-secret-value');
         Queue::fake();
         $payload = [
             'object' => 'whatsapp_business_account',
             'entry' => [[
                 'changes' => [[
                     'value' => [
-                        'metadata' => ['phone_number_id' => 'phone-number-id'],
+                        'metadata' => ['phone_number_id' => '123456789012346'],
                         'messages' => [
                             [
                                 'id' => 'wamid.button-reply',
@@ -223,7 +226,7 @@ class WhatsAppIntegrationTest extends TestCase
             ]],
         ];
         $body = json_encode($payload, JSON_THROW_ON_ERROR);
-        $signature = 'sha256='.hash_hmac('sha256', $body, 'webhook-secret');
+        $signature = 'sha256='.hash_hmac('sha256', $body, 'webhook-secret-value');
 
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
@@ -238,7 +241,7 @@ class WhatsAppIntegrationTest extends TestCase
 
     public function test_incoming_message_triggers_the_booking_flow(): void
     {
-        $this->createWhatsAppWebhookHospital('phone-number-id', 'webhook-secret');
+        $this->createWhatsAppWebhookHospital('123456789012346', 'webhook-secret-value');
         Queue::fake();
 
         $payload = [
@@ -246,7 +249,7 @@ class WhatsAppIntegrationTest extends TestCase
             'entry' => [[
                 'changes' => [[
                     'value' => [
-                        'metadata' => ['phone_number_id' => 'phone-number-id'],
+                        'metadata' => ['phone_number_id' => '123456789012346'],
                         'messages' => [[
                             'id' => 'wamid.incoming',
                             'from' => '254712345678',
@@ -258,7 +261,7 @@ class WhatsAppIntegrationTest extends TestCase
             ]],
         ];
         $body = json_encode($payload, JSON_THROW_ON_ERROR);
-        $signature = 'sha256='.hash_hmac('sha256', $body, 'webhook-secret');
+        $signature = 'sha256='.hash_hmac('sha256', $body, 'webhook-secret-value');
 
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
@@ -410,7 +413,7 @@ class WhatsAppIntegrationTest extends TestCase
         ]);
         app(HospitalSettings::class)->for($hospital)->setCredential('whatsapp', [
             'phone_number_id' => $phoneNumberId,
-            'access_token' => 'whatsapp-token',
+            'access_token' => 'EAA'.str_repeat('W', 60),
             'app_secret' => $appSecret,
         ]);
 

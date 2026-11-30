@@ -344,7 +344,7 @@ class AdminOperationsTest extends TestCase
     public function test_admin_settings_do_not_render_saved_integration_secrets(): void
     {
         [$hospital, $admin] = $this->createAdminTenant('secret-settings-admin');
-        $secret = 'stored-secret-sentinel';
+        $secret = 'EAA'.str_repeat('S', 60);
         $settings = app(HospitalSettings::class)->for($hospital);
         $settings->setCredential('mpesa', [
             'consumer_key' => $secret,

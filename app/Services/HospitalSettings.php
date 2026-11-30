@@ -7,8 +7,10 @@ use App\Models\HospitalIntegrationCredential;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -31,7 +33,33 @@ class HospitalSettings
         HospitalIntegrationCredential::PROVIDER_GROQ,
     ];
 
+    /**
+     * @var array<string, array<string, string>>
+     */
+    private const LEGACY_CREDENTIAL_MAP = [
+        HospitalIntegrationCredential::PROVIDER_WHATSAPP => [
+            'phone_number_id' => 'whatsapp_phone_number_id',
+            'access_token' => 'whatsapp_access_token',
+            'verify_token' => 'whatsapp_verify_token',
+            'app_secret' => 'whatsapp_app_secret',
+            'api_version' => 'whatsapp_api_version',
+        ],
+        HospitalIntegrationCredential::PROVIDER_MPESA => [
+            'shortcode' => 'mpesa_shortcode',
+            'consumer_key' => 'mpesa_consumer_key',
+            'consumer_secret' => 'mpesa_consumer_secret',
+            'passkey' => 'mpesa_passkey',
+        ],
+    ];
+
     private ?Hospital $hospital = null;
+
+    private readonly IntegrationCredentialValidator $credentialValidator;
+
+    public function __construct(?IntegrationCredentialValidator $credentialValidator = null)
+    {
+        $this->credentialValidator = $credentialValidator ?? new IntegrationCredentialValidator;
+    }
 
     public static function current(): static
     {
@@ -171,6 +199,20 @@ class HospitalSettings
             throw new InvalidArgumentException("The [{$provider}] integration provider is not supported.");
         }
 
+        $this->credentialValidator->validate($provider, $credentials);
+
+        if ($provider === HospitalIntegrationCredential::PROVIDER_WHATSAPP
+            && filled($credentials['phone_number_id'] ?? null)
+            && ! app(IntegrationCredentialAudit::class)->phoneNumberIdIsUnique(
+                $this->boundHospital(),
+                (string) $credentials['phone_number_id'],
+            )
+        ) {
+            throw ValidationException::withMessages([
+                'phone_number_id' => 'This WhatsApp phone number ID is already assigned to another hospital.',
+            ]);
+        }
+
         try {
             DB::transaction(function () use ($provider, $credentials): void {
                 Model::withoutEvents(function () use ($provider, $credentials): void {
@@ -182,26 +224,18 @@ class HospitalSettings
                         ],
                     );
                 });
-
-                if ($provider === HospitalIntegrationCredential::PROVIDER_WHATSAPP) {
-                    $legacyAttributes = [];
-                    foreach ([
-                        'phone_number_id' => 'whatsapp_phone_number_id',
-                        'access_token' => 'whatsapp_access_token',
-                        'verify_token' => 'whatsapp_verify_token',
-                        'app_secret' => 'whatsapp_app_secret',
-                        'api_version' => 'whatsapp_api_version',
-                    ] as $key => $attribute) {
-                        if (array_key_exists($key, $credentials)) {
-                            $legacyAttributes[$attribute] = $credentials[$key];
-                        }
-                    }
-
-                    if ($legacyAttributes !== []) {
-                        $this->boundHospital()->forceFill($legacyAttributes)->save();
-                    }
-                }
+                $this->syncLegacyCredentials($provider, $credentials);
             });
+        } catch (UniqueConstraintViolationException $exception) {
+            if ($provider !== HospitalIntegrationCredential::PROVIDER_WHATSAPP
+                || ! array_key_exists('phone_number_id', $credentials)
+            ) {
+                throw $exception;
+            }
+
+            throw ValidationException::withMessages([
+                'phone_number_id' => 'This WhatsApp phone number ID is already assigned to another hospital.',
+            ]);
         } catch (DecryptException $exception) {
             Log::warning('Replacing unreadable hospital integration credentials.', [
                 'hospital_id' => $this->boundHospital()->id,
@@ -220,15 +254,87 @@ class HospitalSettings
                         'is_active' => true,
                     ]);
                 });
+                $this->syncLegacyCredentials($provider, $credentials);
             });
         }
     }
 
+    /**
+     * Merge legacy-form updates into the canonical integration credential record.
+     *
+     * @param  array<string, mixed>  $updates
+     */
+    public function mergeAndSetCredential(string $provider, array $updates): void
+    {
+        $existing = $this->credentialForAdminForm($provider)['credentials'];
+        foreach (self::LEGACY_CREDENTIAL_MAP[$provider] ?? [] as $key => $attribute) {
+            $legacyValue = $this->boundHospital()->getAttribute($attribute);
+            if (! filled($existing[$key] ?? null) && filled($legacyValue)) {
+                $existing[$key] = $legacyValue;
+            }
+        }
+
+        foreach ($updates as $key => $value) {
+            if ($value === null || $value === '') {
+                unset($updates[$key]);
+            }
+        }
+
+        if ($provider === HospitalIntegrationCredential::PROVIDER_WHATSAPP) {
+            $legacyToken = $this->boundHospital()->whatsapp_access_token;
+            if (! $this->credentialValidator->isWellFormedWhatsAppAccessToken($existing['access_token'] ?? null)
+                && $this->credentialValidator->isWellFormedWhatsAppAccessToken($legacyToken)
+            ) {
+                $existing['access_token'] = $legacyToken;
+            }
+        }
+
+        $this->setCredential($provider, $updates + $existing);
+    }
+
     public function deleteCredential(string $provider): void
     {
-        $this->credentialRelation()
-            ->where('provider', $provider)
-            ->delete();
+        $this->boundHospital();
+
+        DB::transaction(function () use ($provider): void {
+            $this->credentialRelation()
+                ->where('provider', $provider)
+                ->delete();
+
+            $legacyAttributes = [];
+            foreach (self::LEGACY_CREDENTIAL_MAP[$provider] ?? [] as $key => $attribute) {
+                if ($provider === HospitalIntegrationCredential::PROVIDER_WHATSAPP && $key === 'api_version') {
+                    continue;
+                }
+
+                $legacyAttributes[$attribute] = null;
+            }
+            if ($legacyAttributes !== []) {
+                $this->boundHospital()->forceFill($legacyAttributes)->save();
+            }
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $credentials
+     */
+    private function syncLegacyCredentials(string $provider, array $credentials): void
+    {
+        $legacyAttributes = [];
+        foreach (self::LEGACY_CREDENTIAL_MAP[$provider] ?? [] as $key => $attribute) {
+            if ($provider === HospitalIntegrationCredential::PROVIDER_WHATSAPP
+                && $key === 'api_version'
+                && ! array_key_exists($key, $credentials)
+            ) {
+                continue;
+            }
+
+            $legacyAttributes[$attribute] = $credentials[$key] ?? null;
+        }
+
+        if ($legacyAttributes !== []) {
+            $this->boundHospital()->forceFill($legacyAttributes)->save();
+        }
     }
 
     private function credentialRelation(): HasMany

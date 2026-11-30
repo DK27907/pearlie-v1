@@ -13,9 +13,9 @@ class WhatsAppWebhookSecurityTest extends TestCase
 
     public function test_webhook_does_not_fall_back_to_a_global_app_secret(): void
     {
-        $this->createWhatsAppHospital('missing-secret-phone-id', null);
+        $this->createWhatsAppHospital('123456789012345', null);
         config(['whatsapp.app_secret' => 'global-app-secret']);
-        $payload = $this->payloadFor('missing-secret-phone-id');
+        $payload = $this->payloadFor('123456789012345');
         $body = json_encode($payload, JSON_THROW_ON_ERROR);
         $signature = 'sha256='.hash_hmac('sha256', $body, 'global-app-secret');
 
@@ -29,19 +29,19 @@ class WhatsAppWebhookSecurityTest extends TestCase
 
     public function test_webhook_rejects_an_invalid_signature(): void
     {
-        $this->createWhatsAppHospital('invalid-signature-phone-id', 'test-app-secret');
+        $this->createWhatsAppHospital('123456789012346', 'test-app-secret-value');
 
-        $this->postJson('/api/webhooks/whatsapp', $this->payloadFor('invalid-signature-phone-id'), [
+        $this->postJson('/api/webhooks/whatsapp', $this->payloadFor('123456789012346'), [
             'X-Hub-Signature-256' => 'sha256=invalid',
         ])->assertForbidden();
     }
 
     public function test_webhook_accepts_a_valid_signature(): void
     {
-        $this->createWhatsAppHospital('valid-signature-phone-id', 'test-app-secret');
-        $payload = $this->payloadFor('valid-signature-phone-id');
+        $this->createWhatsAppHospital('123456789012347', 'test-app-secret-value');
+        $payload = $this->payloadFor('123456789012347');
         $content = json_encode($payload, JSON_THROW_ON_ERROR);
-        $signature = 'sha256='.hash_hmac('sha256', $content, 'test-app-secret');
+        $signature = 'sha256='.hash_hmac('sha256', $content, 'test-app-secret-value');
 
         $this->call(
             'POST',
@@ -57,23 +57,23 @@ class WhatsAppWebhookSecurityTest extends TestCase
         )->assertOk()->assertContent('EVENT_RECEIVED');
     }
 
-    public function test_webhook_uses_the_legacy_hospital_app_secret_when_saved_credentials_are_stale(): void
+    public function test_webhook_uses_the_integration_app_secret_when_sources_disagree(): void
     {
-        $hospital = $this->createWhatsAppHospital('canonical-secret-phone-id', 'stale-app-secret');
-        $hospital->forceFill(['whatsapp_app_secret' => 'canonical-app-secret'])->save();
-        $payload = $this->payloadFor('canonical-secret-phone-id');
+        $hospital = $this->createWhatsAppHospital('123456789012348', 'integration-app-secret-value');
+        $hospital->forceFill(['whatsapp_app_secret' => 'legacy-app-secret-value'])->save();
+        $payload = $this->payloadFor('123456789012348');
         $content = json_encode($payload, JSON_THROW_ON_ERROR);
-        $staleSignature = 'sha256='.hash_hmac('sha256', $content, 'stale-app-secret');
-        $canonicalSignature = 'sha256='.hash_hmac('sha256', $content, 'canonical-app-secret');
+        $legacySignature = 'sha256='.hash_hmac('sha256', $content, 'legacy-app-secret-value');
+        $integrationSignature = 'sha256='.hash_hmac('sha256', $content, 'integration-app-secret-value');
 
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
-            'HTTP_X_HUB_SIGNATURE_256' => $staleSignature,
+            'HTTP_X_HUB_SIGNATURE_256' => $legacySignature,
         ], $content)->assertForbidden();
 
         $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
-            'HTTP_X_HUB_SIGNATURE_256' => $canonicalSignature,
+            'HTTP_X_HUB_SIGNATURE_256' => $integrationSignature,
         ], $content)->assertOk();
     }
 
@@ -101,7 +101,7 @@ class WhatsAppWebhookSecurityTest extends TestCase
         ]);
         $credentials = [
             'phone_number_id' => $phoneNumberId,
-            'access_token' => 'whatsapp-access-token',
+            'access_token' => 'EAA'.str_repeat('W', 60),
         ];
         if ($appSecret !== null) {
             $credentials['app_secret'] = $appSecret;

@@ -2,7 +2,11 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\AppointmentRequest;
+use App\Models\DoctorInvite;
 use App\Models\Hospital;
+use App\Models\MpesaPayment;
+use App\Models\Receipt;
 use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
@@ -22,7 +26,7 @@ class ResolveHospital
             return $next($request);
         }
 
-        if ($request->routeIs('legal.*')) {
+        if ($request->routeIs('legal.*', 'marketing.*')) {
             app()->instance('currentHospital', null);
 
             return $next($request);
@@ -72,6 +76,10 @@ class ResolveHospital
             }
         }
 
+        if (! $hospital && ! $slug) {
+            $hospital = $this->hospitalForCapabilityRoute($request);
+        }
+
         if (! $hospital && $user && ! $user->isSuperAdmin() && $user->hospital_id) {
             $hospital = Hospital::query()->find($user->hospital_id);
         }
@@ -88,14 +96,22 @@ class ResolveHospital
             $hospital ??= Hospital::query()->find($user->hospital_id);
         }
 
-        if (! $hospital && ! $isHomeRoute) {
+        if (! $hospital && $this->mayUseDefaultHospital($request)) {
             $hospital = Hospital::query()
                 ->where('slug', config('pearlie.default_hospital_slug', 'pearl'))
                 ->first();
         }
 
+        if (! $hospital && $this->requiresAuthentication($request) && ! $user) {
+            app()->instance('currentHospital', null);
+
+            return $next($request);
+        }
+
         abort_unless($hospital, 404, 'No hospital is configured.');
         if (
+            ! $this->isSignedReceiptRoute($request)
+            &&
             ! $this->isPaymentCallback($request)
             && (! $hospital->is_active || $hospital->subscription_status === 'suspended')
         ) {
@@ -197,5 +213,103 @@ class ResolveHospital
             || $request->is('api/mpesa/callback/*')
             || $request->is('api/payments/confirm/*')
             || $request->is('mpesa/callback');
+    }
+
+    private function mayUseDefaultHospital(Request $request): bool
+    {
+        return $request->routeIs('pearlie.*')
+            || $request->routeIs(
+                'login',
+                'register',
+                'password.request',
+                'password.email',
+                'password.reset',
+                'password.store',
+            )
+            || $request->is(
+                'login',
+                'register',
+                'forgot-password',
+                'reset-password',
+                'reset-password/*',
+            );
+    }
+
+    private function requiresAuthentication(Request $request): bool
+    {
+        $middleware = $request->route()?->gatherMiddleware() ?? [];
+
+        return in_array('auth', $middleware, true)
+            || collect($middleware)->contains(
+                static fn (string $middlewareName): bool => str_starts_with($middlewareName, 'auth:'),
+            );
+    }
+
+    private function isSignedReceiptRoute(Request $request): bool
+    {
+        return $request->routeIs('receipts.download', 'receipts.print');
+    }
+
+    private function hospitalForCapabilityRoute(Request $request): ?Hospital
+    {
+        if ($request->routeIs('mpesa.status')) {
+            $checkoutRequestId = $request->route('checkoutRequestId');
+            if (! is_string($checkoutRequestId) || $checkoutRequestId === '') {
+                return null;
+            }
+
+            $hospitalId = MpesaPayment::withoutGlobalScope('hospital')
+                ->where('checkout_request_id', $checkoutRequestId)
+                ->value('hospital_id')
+                ?? AppointmentRequest::withoutGlobalScope('hospital')
+                    ->where('mpesa_checkout_request_id', $checkoutRequestId)
+                    ->value('hospital_id');
+
+            return $hospitalId === null
+                ? null
+                : Hospital::withoutGlobalScopes()->find($hospitalId);
+        }
+
+        if ($this->isSignedReceiptRoute($request)) {
+            $receiptId = $request->route('receipt');
+            if (! is_string($receiptId) && ! is_int($receiptId)) {
+                return null;
+            }
+
+            $hospitalId = Receipt::query()->whereKey($receiptId)->value('hospital_id');
+
+            return $hospitalId === null
+                ? null
+                : Hospital::withoutGlobalScopes()->find($hospitalId);
+        }
+
+        if ($request->routeIs('doctor.setup', 'doctor.setup.store')) {
+            $token = $request->route('token');
+            if (! is_string($token) || $token === '') {
+                return null;
+            }
+
+            $invite = DoctorInvite::withoutGlobalScope('hospital')
+                ->where('token', hash('sha256', $token))
+                ->whereNull('used_at')
+                ->where('expires_at', '>', now())
+                ->first();
+            if (! $invite) {
+                return null;
+            }
+
+            $doctorExists = User::withoutGlobalScope('hospital')
+                ->whereKey($invite->doctor_id)
+                ->where('hospital_id', $invite->hospital_id)
+                ->where('is_doctor', true)
+                ->exists();
+            if (! $doctorExists) {
+                return null;
+            }
+
+            return Hospital::withoutGlobalScopes()->find($invite->hospital_id);
+        }
+
+        return null;
     }
 }

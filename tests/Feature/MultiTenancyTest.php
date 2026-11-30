@@ -336,7 +336,13 @@ class MultiTenancyTest extends TestCase
     {
         $this->createHospital('callback-alias');
 
-        $this->postJson(route('tenant.mpesa.callback', 'callback-alias'), [])
+        $this->postJson(route('tenant.mpesa.callback', 'callback-alias'), [
+            'Body' => [
+                'stkCallback' => [
+                    'CheckoutRequestID' => 'callback-alias-checkout',
+                ],
+            ],
+        ])
             ->assertOk()
             ->assertJsonPath('ResultCode', 0)
             ->assertJsonPath('ResultDesc', 'Accepted');

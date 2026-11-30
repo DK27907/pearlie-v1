@@ -50,6 +50,7 @@ class HospitalManagementService
                 'trial_ends_at' => now()->addDays($trialDays),
                 'is_active' => true,
             ]);
+            $this->syncProviderCredentials($hospital, $attributes);
 
             $hadCurrentHospital = app()->bound('currentHospital');
             $previousHospital = $hadCurrentHospital ? hospital() : null;
@@ -102,6 +103,7 @@ class HospitalManagementService
                 'trial_ends_at' => now()->addDays($trialDays),
                 'is_active' => true,
             ]);
+            $this->syncProviderCredentials($hospital, $attributes);
 
             $hadCurrentHospital = app()->bound('currentHospital');
             $previousHospital = $hadCurrentHospital ? hospital() : null;
@@ -144,5 +146,41 @@ class HospitalManagementService
 
             return $hospital;
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    private function syncProviderCredentials(Hospital $hospital, array $attributes): void
+    {
+        $settings = (new HospitalSettings)->for($hospital);
+        $credentialMaps = [
+            'whatsapp' => [
+                'phone_number_id' => 'whatsapp_phone_number_id',
+                'access_token' => 'whatsapp_access_token',
+                'verify_token' => 'whatsapp_verify_token',
+                'app_secret' => 'whatsapp_app_secret',
+                'api_version' => 'whatsapp_api_version',
+            ],
+            'mpesa' => [
+                'shortcode' => 'mpesa_shortcode',
+                'consumer_key' => 'mpesa_consumer_key',
+                'consumer_secret' => 'mpesa_consumer_secret',
+                'passkey' => 'mpesa_passkey',
+            ],
+        ];
+
+        foreach ($credentialMaps as $provider => $attributeMap) {
+            $updates = [];
+            foreach ($attributeMap as $key => $attribute) {
+                if (array_key_exists($attribute, $attributes)) {
+                    $updates[$key] = $attributes[$attribute];
+                }
+            }
+
+            if (collect($updates)->contains(fn (mixed $value): bool => filled($value))) {
+                $settings->mergeAndSetCredential($provider, $updates);
+            }
+        }
     }
 }

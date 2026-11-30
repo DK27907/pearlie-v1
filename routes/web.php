@@ -31,6 +31,7 @@ use App\Http\Controllers\SuperAdmin\DashboardController as SuperAdminDashboardCo
 use App\Http\Controllers\SuperAdmin\HospitalController as SuperAdminHospitalController;
 use App\Http\Controllers\SuperAdmin\UserController as SuperAdminUserController;
 use App\Http\Controllers\TenantHomeController;
+use App\Http\Middleware\ResolveHospital;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/privacy', 'legal.privacy')->name('legal.privacy');
@@ -243,11 +244,14 @@ use App\Http\Controllers\WhatsAppWebhookController;
 // Provider callbacks are also available without the /api prefix for deployments
 // that expose web routes directly to external providers.
 Route::get('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1')
+    ->withoutMiddleware(ResolveHospital::class);
 Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'receive'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1')
+    ->withoutMiddleware(ResolveHospital::class);
 Route::post('/mpesa/callback', [MpesaCallbackController::class, 'handleConfirmation'])
     ->middleware(['safaricom.ip', 'throttle:120,1'])
+    ->withoutMiddleware(ResolveHospital::class)
     ->name('mpesa.callback.legacy');
 
 // Admin routes - protected by auth and is_admin middleware

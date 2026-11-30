@@ -22,6 +22,17 @@ class MpesaCallbackController extends Controller
         MpesaCallbackInboxService $callbackInbox,
     ): JsonResponse {
         $payload = $request->all();
+        $checkoutRequestId = data_get($payload, 'Body.stkCallback.CheckoutRequestID');
+        if (! is_string($checkoutRequestId)
+            || trim($checkoutRequestId) === ''
+            || mb_strlen($checkoutRequestId) > 128
+        ) {
+            return response()->json([
+                'ResultCode' => 1,
+                'ResultDesc' => 'A valid checkout request ID is required.',
+            ], 400);
+        }
+
         $hospitalSlug = $request->route('hospitalSlug') ?? $request->query('hospital');
         $hospitalSlug = is_string($hospitalSlug) && trim($hospitalSlug) !== ''
             ? mb_substr(trim($hospitalSlug), 0, 255)
@@ -73,21 +84,23 @@ class MpesaCallbackController extends Controller
         abort_unless(preg_match('/\A[A-Za-z0-9_-]{1,128}\z/', $checkoutRequestId), 404);
 
         $hospitalSlug = $request->query('hospital');
-        $hospital = null;
+        $hospital = hospital();
         if ($hospitalSlug !== null) {
             abort_unless(is_string($hospitalSlug), 404);
             // The callback status URL's tenant slug is the trusted scope for its payment lookup.
-            $hospital = Hospital::withoutGlobalScopes()
+            $requestedHospital = Hospital::withoutGlobalScopes()
                 ->where('slug', $hospitalSlug)
                 ->first();
-            abort_unless($hospital, 404);
+            abort_unless($requestedHospital, 404);
 
-            $currentHospital = hospital();
             abort_if(
-                $currentHospital !== null && (int) $currentHospital->id !== (int) $hospital->id,
+                $hospital !== null && (int) $hospital->id !== (int) $requestedHospital->id,
                 404,
             );
+            $hospital = $requestedHospital;
         }
+
+        abort_unless($hospital, 404);
 
         $hadCurrentHospital = app()->bound('currentHospital');
         $previousHospital = $hadCurrentHospital ? app('currentHospital') : null;

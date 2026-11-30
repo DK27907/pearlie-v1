@@ -9,9 +9,14 @@ use Illuminate\Support\Facades\Log;
 
 class ProviderCredentialResolver
 {
+    private readonly IntegrationCredentialValidator $credentialValidator;
+
     public function __construct(
         private readonly HospitalSettings $hospitalSettings,
-    ) {}
+        ?IntegrationCredentialValidator $credentialValidator = null,
+    ) {
+        $this->credentialValidator = $credentialValidator ?? new IntegrationCredentialValidator;
+    }
 
     /**
      * @param  array<string, mixed>  $fallbackConfig
@@ -40,12 +45,6 @@ class ProviderCredentialResolver
 
             foreach ($legacyAttributeMap as $key => $attribute) {
                 if ($isWhatsApp && $key === 'access_token') {
-                    continue;
-                }
-
-                if ($key === 'phone_number_id' && filled($hospital->getAttribute($attribute))) {
-                    $tenantCredentials[$key] = $hospital->getAttribute($attribute);
-
                     continue;
                 }
 
@@ -104,9 +103,7 @@ class ProviderCredentialResolver
 
     public function isWellFormedWhatsAppAccessToken(mixed $accessToken): bool
     {
-        return is_string($accessToken)
-            && mb_strlen($accessToken) >= 50
-            && str_starts_with($accessToken, 'EAA');
+        return $this->credentialValidator->isWellFormedWhatsAppAccessToken($accessToken);
     }
 
     /**
@@ -133,6 +130,9 @@ class ProviderCredentialResolver
 
             // TEMPORARY: fall back to a well-formed legacy token while Demo's integration value is a placeholder.
             if ($this->isWellFormedWhatsAppAccessToken($legacyToken)) {
+                Log::warning('Using the legacy WhatsApp access token because the integration value is malformed.', [
+                    'hospital_id' => $hospital->id,
+                ]);
                 $tenantCredentials['access_token'] = $legacyToken;
 
                 return;

@@ -211,9 +211,9 @@ class SettingsPageTest extends TestCase
             ->update(['credentials' => 'not-valid-ciphertext']);
         $credentials = [
             'phone_number_id' => '123456789',
-            'access_token' => 'replacement-access-token',
+            'access_token' => 'EAA'.str_repeat('R', 60),
             'verify_token' => 'replacement-verify-token',
-            'app_secret' => 'replacement-app-secret',
+            'app_secret' => 'replacement-app-secret-value',
             'api_version' => 'v21.0',
         ];
 
@@ -365,7 +365,7 @@ class SettingsPageTest extends TestCase
         $this->actingAs($admin)->put(route('admin.integration-settings.mpesa.update'), $initial)
             ->assertRedirect(route('admin.integration-settings.edit', ['tab' => 'mpesa']));
 
-        $this->assertSame('test_passkey', app(HospitalSettings::class)->for($hospital)->credential('mpesa')['passkey']);
+        $this->assertSame('test_passkey_value_12345', app(HospitalSettings::class)->for($hospital)->credential('mpesa')['passkey']);
     }
 
     public function test_admin_can_clear_mpesa_credentials(): void
@@ -402,9 +402,9 @@ class SettingsPageTest extends TestCase
         $admin = $this->createAdmin($hospital);
         $credentials = [
             'phone_number_id' => '123456789',
-            'access_token' => 'test-access-token',
+            'access_token' => 'EAA'.str_repeat('A', 60),
             'verify_token' => 'test-verify-token',
-            'app_secret' => 'test-app-secret',
+            'app_secret' => 'test-app-secret-value',
             'api_version' => 'v21.0',
         ];
 
@@ -414,7 +414,7 @@ class SettingsPageTest extends TestCase
         $this->assertSame($credentials, app(HospitalSettings::class)->for($hospital)->credential('whatsapp'));
         $hospital->refresh();
         $this->assertSame('123456789', $hospital->whatsapp_phone_number_id);
-        $this->assertSame('test-app-secret', $hospital->whatsapp_app_secret);
+        $this->assertSame('test-app-secret-value', $hospital->whatsapp_app_secret);
     }
 
     public function test_sms_credentials_round_trip(): void
@@ -501,7 +501,7 @@ class SettingsPageTest extends TestCase
             'consumer_key' => 'test_consumer_key',
             'consumer_secret' => 'test_consumer_secret',
             'shortcode' => '174379',
-            'passkey' => 'test_passkey',
+            'passkey' => 'test_passkey_value_12345',
             'environment' => 'sandbox',
             'callback_url' => 'https://example.test/mpesa/callback',
         ];

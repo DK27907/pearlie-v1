@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Hospital;
 use App\Services\HospitalInvitationService;
 use App\Services\HospitalManagementService;
+use App\Services\HospitalSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -60,15 +62,15 @@ class HospitalController extends Controller
             'county' => ['nullable', 'string', 'max:100'],
             'address' => ['nullable', 'string', 'max:2000'],
             'whatsapp_number' => ['nullable', 'string', 'max:40'],
-            'whatsapp_phone_number_id' => ['nullable', 'string', 'max:255'],
-            'whatsapp_access_token' => ['nullable', 'string', 'max:1000'],
-            'whatsapp_app_secret' => ['nullable', 'string', 'max:500'],
+            'whatsapp_phone_number_id' => ['nullable', 'string', 'regex:/\A\d{5,20}\z/', 'unique:hospitals,whatsapp_phone_number_id'],
+            'whatsapp_access_token' => ['nullable', 'string', 'max:1000', 'regex:/\AEAA\S{47,}\z/'],
+            'whatsapp_app_secret' => ['nullable', 'string', 'min:16', 'max:500', 'not_regex:/\s/'],
             'whatsapp_verify_token' => ['nullable', 'string', 'max:500'],
             'whatsapp_api_version' => ['nullable', 'regex:/^v[0-9]+\\.[0-9]+$/'],
-            'mpesa_shortcode' => ['nullable', 'string', 'max:20'],
-            'mpesa_consumer_key' => ['nullable', 'string', 'max:255'],
-            'mpesa_consumer_secret' => ['nullable', 'string', 'max:255'],
-            'mpesa_passkey' => ['nullable', 'string', 'max:500'],
+            'mpesa_shortcode' => ['nullable', 'string', 'regex:/\A\d{5,10}\z/'],
+            'mpesa_consumer_key' => ['nullable', 'string', 'min:8', 'max:255', 'not_regex:/\s/'],
+            'mpesa_consumer_secret' => ['nullable', 'string', 'min:8', 'max:255', 'not_regex:/\s/'],
+            'mpesa_passkey' => ['nullable', 'string', 'min:16', 'max:500', 'not_regex:/\s/'],
             'deposit_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],
             'slot_duration_minutes' => ['required', 'integer', 'min:5', 'max:240'],
             'no_show_grace_minutes' => ['required', 'integer', 'min:0', 'max:240'],
@@ -129,15 +131,15 @@ class HospitalController extends Controller
             'county' => ['nullable', 'string', 'max:100'],
             'address' => ['nullable', 'string', 'max:2000'],
             'whatsapp_number' => ['nullable', 'string', 'max:40'],
-            'whatsapp_phone_number_id' => ['nullable', 'string', 'max:255'],
-            'whatsapp_access_token' => ['nullable', 'string', 'max:1000'],
-            'whatsapp_app_secret' => ['nullable', 'string', 'max:500'],
+            'whatsapp_phone_number_id' => ['nullable', 'string', 'regex:/\A\d{5,20}\z/', Rule::unique('hospitals', 'whatsapp_phone_number_id')->ignore($hospital->id)],
+            'whatsapp_access_token' => ['nullable', 'string', 'max:1000', 'regex:/\AEAA\S{47,}\z/'],
+            'whatsapp_app_secret' => ['nullable', 'string', 'min:16', 'max:500', 'not_regex:/\s/'],
             'whatsapp_verify_token' => ['nullable', 'string', 'max:500'],
             'whatsapp_api_version' => ['required', 'regex:/^v[0-9]+\\.[0-9]+$/'],
-            'mpesa_shortcode' => ['nullable', 'string', 'max:20'],
-            'mpesa_consumer_key' => ['nullable', 'string', 'max:255'],
-            'mpesa_consumer_secret' => ['nullable', 'string', 'max:255'],
-            'mpesa_passkey' => ['nullable', 'string', 'max:500'],
+            'mpesa_shortcode' => ['nullable', 'string', 'regex:/\A\d{5,10}\z/'],
+            'mpesa_consumer_key' => ['nullable', 'string', 'min:8', 'max:255', 'not_regex:/\s/'],
+            'mpesa_consumer_secret' => ['nullable', 'string', 'min:8', 'max:255', 'not_regex:/\s/'],
+            'mpesa_passkey' => ['nullable', 'string', 'min:16', 'max:500', 'not_regex:/\s/'],
             'deposit_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],
             'slot_duration_minutes' => ['required', 'integer', 'min:5', 'max:240'],
             'no_show_grace_minutes' => ['required', 'integer', 'min:0', 'max:240'],
@@ -155,7 +157,10 @@ class HospitalController extends Controller
         ]);
 
         $this->removeBlankSecrets($data);
-        $hospital->update($data);
+        DB::transaction(function () use ($hospital, $data): void {
+            $this->syncProviderCredentials($hospital, $data);
+            $hospital->update($data);
+        });
 
         return redirect()->route('superadmin.hospitals.show', $hospital)
             ->with('status', 'Hospital settings updated.');
@@ -234,6 +239,56 @@ class HospitalController extends Controller
         ] as $secret) {
             if (blank($data[$secret] ?? null)) {
                 unset($data[$secret]);
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function syncProviderCredentials(Hospital $hospital, array $data): void
+    {
+        $settings = (new HospitalSettings)->for($hospital);
+        $credentialMaps = [
+            'whatsapp' => [
+                'phone_number_id' => 'whatsapp_phone_number_id',
+                'access_token' => 'whatsapp_access_token',
+                'verify_token' => 'whatsapp_verify_token',
+                'app_secret' => 'whatsapp_app_secret',
+                'api_version' => 'whatsapp_api_version',
+            ],
+            'mpesa' => [
+                'shortcode' => 'mpesa_shortcode',
+                'consumer_key' => 'mpesa_consumer_key',
+                'consumer_secret' => 'mpesa_consumer_secret',
+                'passkey' => 'mpesa_passkey',
+            ],
+        ];
+
+        foreach ($credentialMaps as $provider => $attributeMap) {
+            $updates = [];
+            foreach ($attributeMap as $key => $attribute) {
+                if (array_key_exists($attribute, $data)) {
+                    $updates[$key] = $data[$attribute];
+                }
+            }
+
+            if ($updates === []) {
+                continue;
+            }
+
+            $stored = $settings->credentialForAdminForm($provider)['credentials'];
+            $legacyAttributes = $provider === 'whatsapp'
+                ? ['whatsapp_phone_number_id', 'whatsapp_access_token', 'whatsapp_verify_token', 'whatsapp_app_secret']
+                : ['mpesa_shortcode', 'mpesa_consumer_key', 'mpesa_consumer_secret', 'mpesa_passkey'];
+            $hasLegacyValue = collect($legacyAttributes)->contains(
+                fn (string $attribute): bool => filled($hospital->getAttribute($attribute)),
+            );
+
+            if ($stored !== [] || $hasLegacyValue || collect($updates)->contains(
+                fn (mixed $value): bool => filled($value),
+            )) {
+                $settings->mergeAndSetCredential($provider, $updates);
             }
         }
     }

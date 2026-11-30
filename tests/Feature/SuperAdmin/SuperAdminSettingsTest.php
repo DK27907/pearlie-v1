@@ -28,9 +28,9 @@ class SuperAdminSettingsTest extends TestCase
         ]);
         $credentials = [
             'phone_number_id' => '123456789',
-            'access_token' => 'test-access-token',
+            'access_token' => 'EAA'.str_repeat('A', 60),
             'verify_token' => 'test-verify-token',
-            'app_secret' => 'test-app-secret',
+            'app_secret' => 'test-app-secret-value',
             'api_version' => 'v21.0',
         ];
 
@@ -57,9 +57,9 @@ class SuperAdminSettingsTest extends TestCase
         $this->actingAs($superAdmin)
             ->put(route('admin.integration-settings.whatsapp.update'), [
                 'phone_number_id' => '123456789',
-                'access_token' => 'test-access-token',
+                'access_token' => 'EAA'.str_repeat('A', 60),
                 'verify_token' => 'test-verify-token',
-                'app_secret' => 'test-app-secret',
+                'app_secret' => 'test-app-secret-value',
                 'api_version' => 'v21.0',
             ])
             ->assertForbidden();

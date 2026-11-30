@@ -23,10 +23,10 @@ class UpdateMpesaSettingsRequest extends FormRequest
             : ['required', ...$rules];
 
         return [
-            'consumer_key' => $secretRules('consumer_key', ['string', 'max:255']),
-            'consumer_secret' => $secretRules('consumer_secret', ['string', 'max:255']),
-            'shortcode' => ['required', 'string', 'max:20'],
-            'passkey' => $secretRules('passkey', ['string', 'max:255']),
+            'consumer_key' => $secretRules('consumer_key', ['string', 'min:8', 'max:255', 'not_regex:/\s/']),
+            'consumer_secret' => $secretRules('consumer_secret', ['string', 'min:8', 'max:255', 'not_regex:/\s/']),
+            'shortcode' => ['required', 'string', 'regex:/\A\d{5,10}\z/'],
+            'passkey' => $secretRules('passkey', ['string', 'min:16', 'max:255', 'not_regex:/\s/']),
             'environment' => ['required', 'in:sandbox,production'],
             'callback_url' => ['required', 'url', 'max:255'],
         ];
