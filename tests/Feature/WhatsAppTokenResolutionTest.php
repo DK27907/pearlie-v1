@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Console\Commands\SyncDemoWhatsAppToken;
 use App\Exceptions\MissingProviderCredentialsException;
 use App\Jobs\ProcessWhatsAppInboundMessage;
 use App\Models\Hospital;
@@ -15,6 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Symfony\Component\Console\Tester\CommandTester;
 use Tests\TestCase;
 
 class WhatsAppTokenResolutionTest extends TestCase
@@ -187,6 +189,63 @@ class WhatsAppTokenResolutionTest extends TestCase
             app(HospitalSettings::class)->for($hospital)
                 ->credential(HospitalIntegrationCredential::PROVIDER_WHATSAPP)['access_token'],
         );
+    }
+
+    public function test_sync_command_reads_a_valid_token_from_stdin_when_environment_variable_is_absent(): void
+    {
+        $hospital = $this->createHospitalWithWhatsAppCredentials(
+            'test-access-token',
+            'demo',
+            'demo-phone-id',
+            'demo-app-secret',
+        );
+        $accessToken = $this->validAccessToken();
+        $settings = app(HospitalSettings::class)->for($hospital);
+
+        putenv('WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT');
+        unset($_ENV['WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT'], $_SERVER['WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT']);
+
+        $command = app(SyncDemoWhatsAppToken::class);
+        $command->setLaravel($this->app);
+        $result = (new CommandTester($command))->run([], [$accessToken]);
+
+        $credentials = $settings->credential(HospitalIntegrationCredential::PROVIDER_WHATSAPP);
+        $hospital->refresh();
+
+        $this->assertSame(0, $result->statusCode);
+        $this->assertStringContainsString('Demo Hospital WhatsApp credentials were synchronized.', $result->getDisplay());
+        $this->assertStringNotContainsString($accessToken, $result->getDisplay());
+        $this->assertSame($accessToken, $credentials['access_token']);
+        $this->assertSame($accessToken, $hospital->whatsapp_access_token);
+        $this->assertNotSame('test-access-token', $credentials['access_token']);
+        $this->assertNotSame('test-access-token', $hospital->whatsapp_access_token);
+        $this->assertFalse(getenv('WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT') !== false);
+    }
+
+    public function test_sync_command_rejects_malformed_stdin_without_changing_credentials(): void
+    {
+        $hospital = $this->createHospitalWithWhatsAppCredentials(
+            'test-access-token',
+            'demo',
+            'demo-phone-id',
+            'demo-app-secret',
+        );
+        $settings = app(HospitalSettings::class)->for($hospital);
+        putenv('WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT');
+        unset($_ENV['WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT'], $_SERVER['WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT']);
+
+        $command = app(SyncDemoWhatsAppToken::class);
+        $command->setLaravel($this->app);
+        $result = (new CommandTester($command))->run([], ['test-access-token']);
+
+        $this->assertSame(1, $result->statusCode);
+        $this->assertStringContainsString('The supplied WhatsApp access token is malformed; no credentials were changed.', $result->getDisplay());
+        $this->assertStringNotContainsString('test-access-token', $result->getDisplay());
+        $this->assertSame(
+            'test-access-token',
+            $settings->credential(HospitalIntegrationCredential::PROVIDER_WHATSAPP)['access_token'],
+        );
+        $this->assertSame('test-access-token', $hospital->fresh()->whatsapp_access_token);
     }
 
     private function createHospitalWithWhatsAppCredentials(

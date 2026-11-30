@@ -9,9 +9,10 @@ use App\Services\ProviderCredentialResolver;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Symfony\Component\Console\Input\StreamableInputInterface;
 
 #[Signature('whatsapp:sync-demo-token')]
-#[Description('Synchronize the Demo Hospital WhatsApp token from a one-shot environment variable')]
+#[Description('Synchronize the Demo Hospital WhatsApp token from a one-shot environment variable or stdin')]
 class SyncDemoWhatsAppToken extends Command
 {
     private const ACCESS_TOKEN_ENV = 'WHATSAPP_DEMO_ACCESS_TOKEN_ONESHOT';
@@ -23,10 +24,8 @@ class SyncDemoWhatsAppToken extends Command
         $accessToken = getenv(self::ACCESS_TOKEN_ENV);
 
         try {
-            if (! is_string($accessToken) || $accessToken === '') {
-                $this->error(self::ACCESS_TOKEN_ENV.' must be set for this command.');
-
-                return self::FAILURE;
+            if ($accessToken === false) {
+                $accessToken = $this->readAccessTokenFromStdin();
             }
 
             if (! $credentialResolver->isWellFormedWhatsAppAccessToken($accessToken)) {
@@ -56,6 +55,31 @@ class SyncDemoWhatsAppToken extends Command
         } finally {
             putenv(self::ACCESS_TOKEN_ENV);
             unset($_ENV[self::ACCESS_TOKEN_ENV], $_SERVER[self::ACCESS_TOKEN_ENV]);
+        }
+    }
+
+    private function readAccessTokenFromStdin(): ?string
+    {
+        $stream = $this->input instanceof StreamableInputInterface
+            ? $this->input->getStream()
+            : null;
+        $shouldCloseStream = ! is_resource($stream);
+
+        if ($shouldCloseStream) {
+            $stream = fopen('php://stdin', 'r');
+            if ($stream === false) {
+                return null;
+            }
+        }
+
+        try {
+            $accessToken = fgets($stream);
+
+            return $accessToken === false ? null : rtrim($accessToken);
+        } finally {
+            if ($shouldCloseStream) {
+                fclose($stream);
+            }
         }
     }
 }
