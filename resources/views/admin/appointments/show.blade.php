@@ -216,6 +216,25 @@
                     <p class="mt-2 text-sm text-slate-500">No appointment changes have been recorded.</p>
                 @endforelse
             </section>
+
+            <section class="mt-6 rounded-xl border border-slate-200 bg-white p-4">
+                <h2 class="font-semibold text-slate-900">Recent notifications for this patient</h2>
+                @forelse ($patientNotificationLogs as $notification)
+                    <div class="mt-3 border-l-2 border-cyan-700 pl-3">
+                        <p class="font-medium text-slate-800">{{ ucfirst($notification->channel) }} — {{ ucfirst($notification->status) }}</p>
+                        <p class="text-sm text-slate-600">{{ $notification->provider ?: 'Provider unavailable' }}</p>
+                        @if ($notification->http_status)
+                            <p class="text-xs text-slate-500">HTTP {{ $notification->http_status }}</p>
+                        @endif
+                        @if ($notification->failure_code)
+                            <p class="text-xs text-rose-700">Failure: {{ $notification->failure_code }}</p>
+                        @endif
+                        <p class="text-xs text-slate-500">{{ $notification->created_at?->format('M j, Y, g:i a') }}</p>
+                    </div>
+                @empty
+                    <p class="mt-2 text-sm text-slate-500">No notification attempts have been recorded.</p>
+                @endforelse
+            </section>
         </div>
     </div>
 

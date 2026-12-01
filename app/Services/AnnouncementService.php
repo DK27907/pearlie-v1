@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\SendBulkNotification;
 use App\Models\Announcement;
 use App\Models\AnnouncementRecipient;
 use App\Models\AppointmentRequest;
@@ -9,6 +10,7 @@ use App\Models\Hospital;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Collection as BaseCollection;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -31,10 +33,6 @@ class AnnouncementService
         $query = AppointmentRequest::withoutGlobalScope('hospital')
             ->with(['doctor:id,name', 'service:id,name', 'hospital:id,name'])
             ->where('hospital_id', $announcement->hospital_id)
-            ->whereIn('status', [
-                AppointmentRequest::STATUS_PENDING,
-                AppointmentRequest::STATUS_CONFIRMED,
-            ])
             ->whereNotNull('phone')
             ->where('phone', '!=', '');
 
@@ -45,17 +43,56 @@ class AnnouncementService
 
             $query->whereKey($announcement->reminder_appointment_id)
                 ->where('status', AppointmentRequest::STATUS_CONFIRMED);
+        } elseif (($filter['appointment_date'] ?? null) === 'selected') {
+            $appointmentIds = collect($filter['appointment_ids'] ?? [])
+                ->filter(static fn (mixed $id): bool => filter_var($id, FILTER_VALIDATE_INT) !== false)
+                ->map(static fn (mixed $id): int => (int) $id)
+                ->unique()
+                ->values();
+
+            if ($appointmentIds->isEmpty()) {
+                return new Collection;
+            }
+
+            $today = now()->toDateString();
+            $query->whereIn('id', $appointmentIds)
+                ->whereBetween('preferred_date', [
+                    now()->subDays(30)->toDateString(),
+                    now()->addDays(7)->toDateString(),
+                ])
+                ->where(function ($query) use ($today): void {
+                    $query->where(function ($future) use ($today): void {
+                        $future->whereDate('preferred_date', '>=', $today)
+                            ->whereIn('status', [
+                                AppointmentRequest::STATUS_PENDING,
+                                AppointmentRequest::STATUS_CONFIRMED,
+                            ]);
+                    })->orWhere(function ($past) use ($today): void {
+                        $past->whereDate('preferred_date', '<', $today)
+                            ->whereIn('status', [
+                                AppointmentRequest::STATUS_COMPLETED,
+                                AppointmentRequest::STATUS_NO_SHOW,
+                            ]);
+                    });
+                });
         }
 
-        $appointmentDate = $filter['appointment_date'] ?? 'tomorrow';
-        if ($appointmentDate === 'tomorrow') {
-            $query->whereDate('preferred_date', now()->addDay()->toDateString());
-        } elseif ($appointmentDate === 'upcoming') {
-            $query->whereDate('preferred_date', '>=', today()->toDateString());
-        } elseif (is_string($appointmentDate) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $appointmentDate) === 1) {
-            $query->whereDate('preferred_date', $appointmentDate);
-        } else {
-            $query->whereRaw('1 = 0');
+        if (($filter['appointment_date'] ?? null) !== 'selected') {
+            $query->whereIn('status', [
+                AppointmentRequest::STATUS_PENDING,
+                AppointmentRequest::STATUS_CONFIRMED,
+            ]);
+
+            $appointmentDate = $filter['appointment_date'] ?? 'tomorrow';
+            if ($appointmentDate === 'tomorrow') {
+                $query->whereDate('preferred_date', now()->addDay()->toDateString());
+            } elseif ($appointmentDate === 'upcoming') {
+                $query->whereDate('preferred_date', '>=', today()->toDateString());
+            } elseif (is_string($appointmentDate) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $appointmentDate) === 1) {
+                $query->whereDate('preferred_date', $appointmentDate);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         }
 
         if (filled($filter['doctor_id'] ?? null)) {
@@ -67,6 +104,92 @@ class AnnouncementService
         }
 
         return $query->orderBy('id')->get();
+    }
+
+    public function dispatchAnnouncement(Announcement $announcement): int
+    {
+        $recipientAppointmentIds = DB::transaction(function () use ($announcement): array {
+            $lockedAnnouncement = Announcement::query()
+                ->where('hospital_id', $announcement->hospital_id)
+                ->lockForUpdate()
+                ->findOrFail($announcement->id);
+
+            if (! in_array($lockedAnnouncement->status, ['draft', 'scheduled', 'queued', 'sending'], true)) {
+                return [];
+            }
+
+            if (in_array($lockedAnnouncement->status, ['draft', 'scheduled'], true)) {
+                $appointments = $this->buildRecipients($lockedAnnouncement);
+
+                foreach ($appointments as $appointment) {
+                    AnnouncementRecipient::query()->firstOrCreate(
+                        [
+                            'announcement_id' => $lockedAnnouncement->id,
+                            'appointment_request_id' => $appointment->id,
+                        ],
+                        [
+                            'recipient_name' => $appointment->name,
+                            'recipient_phone' => $appointment->phone,
+                            'rendered_message' => $this->renderForAppointment($lockedAnnouncement, $appointment),
+                            'delivery_status' => 'queued',
+                        ],
+                    );
+                }
+
+                if ($appointments->isEmpty()) {
+                    $lockedAnnouncement->forceFill([
+                        'recipients_count' => 0,
+                        'sent_at' => now(),
+                        'status' => 'failed',
+                    ])->save();
+
+                    return [];
+                }
+
+                $lockedAnnouncement->forceFill([
+                    'recipients_count' => $lockedAnnouncement->recipients()->count(),
+                    'sent_at' => null,
+                    'status' => 'queued',
+                ])->save();
+            }
+
+            return AnnouncementRecipient::query()
+                ->where('announcement_id', $lockedAnnouncement->id)
+                ->where(function ($query): void {
+                    $query->where('delivery_status', 'queued')
+                        ->orWhere(function ($stale): void {
+                            $stale->where('delivery_status', 'sending')
+                                ->where('updated_at', '<=', now()->subMinutes(10));
+                        });
+                })
+                ->whereNotNull('appointment_request_id')
+                ->orderBy('id')
+                ->pluck('appointment_request_id')
+                ->map(static fn (mixed $id): int => (int) $id)
+                ->all();
+        });
+
+        foreach (array_chunk($recipientAppointmentIds, 50) as $appointmentIds) {
+            $jobs = array_map(
+                fn (int $appointmentRequestId): SendBulkNotification => new SendBulkNotification(
+                    (int) $announcement->id,
+                    $appointmentRequestId,
+                    (int) $announcement->hospital_id,
+                ),
+                $appointmentIds,
+            );
+
+            $connection = config('queue.default');
+
+            Bus::batch($jobs)
+                ->name('Announcement '.$announcement->id.' recipients')
+                ->onConnection($connection)
+                ->onQueue(config('queue.connections.'.$connection.'.queue', 'default'))
+                ->allowFailures()
+                ->dispatch();
+        }
+
+        return count($recipientAppointmentIds);
     }
 
     /**
@@ -85,6 +208,10 @@ class AnnouncementService
                 ->where('hospital_id', $hospital->id)
                 ->where('status', AppointmentRequest::STATUS_CONFIRMED)
                 ->whereNotNull('slot_start_time')
+                ->when(
+                    $leadTime === $hoursBefore,
+                    fn ($query) => $query->whereNull('reminder_sent_at'),
+                )
                 ->whereBetween('preferred_date', [
                     $now->startOfDay()->toDateTimeString(),
                     $now->addHours($leadTime)->endOfDay()->toDateTimeString(),
@@ -138,7 +265,7 @@ class AnnouncementService
         }
 
         return $dueAnnouncements
-            ->filter(fn (Announcement $announcement): bool => in_array($announcement->status, ['scheduled', 'sending'], true))
+            ->filter(fn (Announcement $announcement): bool => in_array($announcement->status, ['scheduled', 'queued'], true))
             ->values();
     }
 
@@ -199,6 +326,9 @@ class AnnouncementService
                             'sent_at' => $delivery->success ? now() : null,
                             'provider_message_id' => $delivery->providerMessageId,
                         ])->save();
+                        if ($delivery->success) {
+                            $this->markPrimaryReminderSent($lockedAnnouncement, $appointment);
+                        }
                         $hasFailures = $hasFailures || ! $delivery->success;
                     } catch (Throwable $exception) {
                         $recipient->forceFill(['delivery_status' => 'failed'])->save();
@@ -235,13 +365,17 @@ class AnnouncementService
     {
         $result = ['processed' => 0, 'failed' => 0];
         Announcement::query()
-            ->where('status', 'scheduled')
-            ->whereNotNull('scheduled_for')
-            ->where('scheduled_for', '<=', now())
+            ->where(function ($query): void {
+                $query->where(function ($scheduled): void {
+                    $scheduled->where('status', 'scheduled')
+                        ->whereNotNull('scheduled_for')
+                        ->where('scheduled_for', '<=', now());
+                })->orWhereIn('status', ['queued', 'sending']);
+            })
             ->orderBy('id')
             ->chunkById(100, function ($announcements) use (&$result): void {
                 foreach ($announcements as $announcement) {
-                    $this->sendAnnouncement($announcement);
+                    $this->dispatchAnnouncement($announcement);
                     $announcement->refresh();
                     $result['processed']++;
                     $result['failed'] += $announcement->status === 'failed' ? 1 : 0;
@@ -249,6 +383,94 @@ class AnnouncementService
             });
 
         return $result;
+    }
+
+    public function sendRecipient(int $announcementId, int $appointmentRequestId, int $hospitalId): void
+    {
+        $hospital = Hospital::withoutGlobalScopes()->findOrFail($hospitalId);
+        $hadCurrentHospital = app()->bound('currentHospital');
+        $previousHospital = $hadCurrentHospital ? app('currentHospital') : null;
+        app()->instance('currentHospital', $hospital);
+
+        try {
+            $announcement = Announcement::query()
+                ->where('hospital_id', $hospitalId)
+                ->findOrFail($announcementId);
+            $appointment = AppointmentRequest::withoutGlobalScope('hospital')
+                ->where('hospital_id', $hospitalId)
+                ->findOrFail($appointmentRequestId);
+            $recipient = DB::transaction(function () use (
+                $announcementId,
+                $appointmentRequestId,
+            ): ?AnnouncementRecipient {
+                $recipient = AnnouncementRecipient::query()
+                    ->where('announcement_id', $announcementId)
+                    ->where('appointment_request_id', $appointmentRequestId)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($recipient->delivery_status === 'sent'
+                    || ($recipient->delivery_status === 'sending'
+                        && $recipient->updated_at?->greaterThan(now()->subMinutes(10)))
+                ) {
+                    return null;
+                }
+
+                $recipient->forceFill(['delivery_status' => 'sending'])->save();
+
+                return $recipient;
+            });
+
+            if (! $recipient) {
+                return;
+            }
+
+            if (in_array($appointment->status, [
+                AppointmentRequest::STATUS_CANCELLED,
+                AppointmentRequest::STATUS_EXPIRED,
+            ], true)) {
+                $recipient->forceFill(['delivery_status' => 'failed'])->save();
+                $this->updateAnnouncementDeliveryStatus($announcement, $hospitalId);
+
+                return;
+            }
+
+            try {
+                $delivery = $this->deliver(
+                    $announcement,
+                    $recipient->recipient_phone,
+                    $recipient->rendered_message,
+                    $appointment->id,
+                );
+            } catch (Throwable $exception) {
+                $recipient->forceFill(['delivery_status' => 'failed'])->save();
+                $this->updateAnnouncementDeliveryStatus($announcement, $hospitalId);
+                Log::error('Announcement recipient delivery threw an exception.', [
+                    'announcement_id' => $announcementId,
+                    'hospital_id' => $hospitalId,
+                    'recipient_id' => $recipient->id,
+                    'exception_class' => $exception::class,
+                ]);
+
+                throw $exception;
+            }
+
+            $recipient->forceFill([
+                'delivery_status' => $delivery->success ? 'sent' : 'failed',
+                'sent_at' => $delivery->success ? now() : null,
+                'provider_message_id' => $delivery->providerMessageId,
+            ])->save();
+            if ($delivery->success) {
+                $this->markPrimaryReminderSent($announcement, $appointment);
+            }
+            $this->updateAnnouncementDeliveryStatus($announcement, $hospitalId);
+        } finally {
+            if ($hadCurrentHospital) {
+                app()->instance('currentHospital', $previousHospital);
+            } else {
+                app()->forgetInstance('currentHospital');
+            }
+        }
     }
 
     private function renderForAppointment(Announcement $announcement, AppointmentRequest $appointment): string
@@ -269,6 +491,7 @@ class AnnouncementService
                 'booking_reference' => $appointment->booking_reference ?: 'Not available',
                 'service_name' => $appointment->service?->name ?? $appointment->reason,
                 'hospital_name' => $appointment->hospital?->name ?? '',
+                'appointment_date' => $date,
             ],
         );
     }
@@ -281,7 +504,7 @@ class AnnouncementService
     ): SmsResult {
         $smsResult = null;
         if (in_array($announcement->channel, ['sms', 'both'], true)) {
-            $smsResult = $this->sms->send(
+            $smsResult = $this->sms->sendOrRecordUnavailable(
                 $phone,
                 $message,
                 app()->isProduction() ? 'configured' : 'log',
@@ -298,8 +521,31 @@ class AnnouncementService
                 ]);
                 $whatsAppResult = ['success' => true];
             } else {
-                $whatsAppResult = $this->whatsApp->sendMessage($phone, $message);
+                try {
+                    $whatsAppResult = $this->whatsApp->sendMessage($phone, $message);
+                } catch (Throwable $exception) {
+                    if ($announcement->channel !== 'whatsapp') {
+                        throw $exception;
+                    }
+
+                    Log::warning('WhatsApp announcement delivery threw an exception; attempting SMS fallback.', [
+                        'announcement_id' => $announcement->id,
+                        'hospital_id' => $announcement->hospital_id,
+                        'exception_class' => $exception::class,
+                    ]);
+                    $whatsAppResult = ['success' => false];
+                }
             }
+        }
+
+        if ($announcement->channel === 'whatsapp' && ! ($whatsAppResult['success'] ?? false)) {
+            $smsResult = $this->sms->sendOrRecordUnavailable(
+                $phone,
+                $message,
+                app()->isProduction() ? 'configured' : 'log',
+                $appointmentRequestId,
+            );
+            $whatsAppResult = ['success' => $smsResult->success];
         }
 
         $success = ($smsResult?->success ?? true)
@@ -310,5 +556,48 @@ class AnnouncementService
             $success ? 'sent' : 'failed',
             message: $success ? 'Accepted for delivery.' : 'At least one selected channel failed.',
         );
+    }
+
+    private function updateAnnouncementDeliveryStatus(Announcement $announcement, int $hospitalId): void
+    {
+        $recipients = AnnouncementRecipient::query()
+            ->where('announcement_id', $announcement->id);
+        $recipientCount = (clone $recipients)->count();
+        $hasOpenDeliveries = (clone $recipients)
+            ->whereIn('delivery_status', ['queued', 'sending'])
+            ->exists();
+        $hasFailures = (clone $recipients)
+            ->where('delivery_status', 'failed')
+            ->exists();
+
+        $status = $hasOpenDeliveries
+            ? ((clone $recipients)->where('delivery_status', 'sending')->exists() ? 'sending' : 'queued')
+            : ($recipientCount === 0 || $hasFailures ? 'failed' : 'sent');
+
+        Announcement::query()
+            ->where('hospital_id', $hospitalId)
+            ->whereKey($announcement->id)
+            ->update([
+                'recipients_count' => $recipientCount,
+                'sent_at' => $hasOpenDeliveries ? null : now(),
+                'status' => $status,
+                'updated_at' => now(),
+            ]);
+    }
+
+    private function markPrimaryReminderSent(
+        Announcement $announcement,
+        AppointmentRequest $appointment,
+    ): void {
+        if ($announcement->type !== 'reminder') {
+            return;
+        }
+
+        $hospital = Hospital::withoutGlobalScopes()->findOrFail($announcement->hospital_id);
+        $primaryStage = min(168, max(1, (int) ($hospital->reminder_hours_before ?? 24))).'h';
+
+        if ($announcement->reminder_stage === $primaryStage && $appointment->reminder_sent_at === null) {
+            $appointment->forceFill(['reminder_sent_at' => now()])->saveQuietly();
+        }
     }
 }

@@ -64,6 +64,7 @@
                     <a href="{{ route('admin.users.index') }}" class="rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Users</a>
                     @if (hospital()?->hasFeature('booking'))
                         <a href="{{ route('admin.appointments.index') }}" class="rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Appointments</a>
+                        <a href="{{ route('admin.broadcast.index') }}" class="rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Broadcast patients</a>
                         <a href="{{ route('admin.walk-in.create') }}" class="rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Walk-in booking</a>
                     @endif
                     @if (hospital()?->hasFeature('doctors'))

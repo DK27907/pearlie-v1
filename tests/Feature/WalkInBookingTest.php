@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendAppointmentConfirmation;
 use App\Models\AppointmentRequest;
 use App\Models\DoctorAvailability;
 use App\Models\Hospital;
@@ -13,6 +14,7 @@ use App\Services\MpesaService;
 use App\Services\PaymentLifecycleService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Mockery;
 use RuntimeException;
@@ -24,6 +26,7 @@ class WalkInBookingTest extends TestCase
 
     public function test_admin_can_create_walk_in_booking(): void
     {
+        Queue::fake();
         [$hospital, $admin, $doctor, $service, $date] = $this->bookingContext();
 
         $response = $this->actingAs($admin)->postJson(route('admin.walk-in.store'), [
@@ -51,6 +54,15 @@ class WalkInBookingTest extends TestCase
         ]);
         $this->assertSame(AppointmentRequest::STATUS_CONFIRMED, $appointment->status);
         $response->assertRedirect(route('admin.walk-in.confirmation', $appointment));
+        $queueConnection = config('queue.default');
+        $queueName = config('queue.connections.'.$queueConnection.'.queue', 'default');
+        Queue::assertPushedOn(
+            $queueName,
+            SendAppointmentConfirmation::class,
+            fn (SendAppointmentConfirmation $job): bool => $job->connection === $queueConnection
+                && $job->appointmentId === $appointment->id
+                && $job->hospitalId === $hospital->id,
+        );
     }
 
     public function test_walk_in_respects_free_slots_already_occupied_by_chat(): void

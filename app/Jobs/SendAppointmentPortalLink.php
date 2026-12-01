@@ -2,8 +2,10 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\MissingProviderCredentialsException;
 use App\Models\AppointmentRequest;
 use App\Models\Hospital;
+use App\Services\NotificationService;
 use App\Services\WhatsAppService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -25,7 +27,7 @@ class SendAppointmentPortalLink implements ShouldQueue
         public readonly int $hospitalId,
     ) {}
 
-    public function handle(WhatsAppService $whatsApp): void
+    public function handle(WhatsAppService $whatsApp, NotificationService $notifications): void
     {
         $previousHospital = app()->bound('currentHospital') ? app('currentHospital') : null;
 
@@ -56,7 +58,12 @@ class SendAppointmentPortalLink implements ShouldQueue
                 $expiresAt,
                 ['appointment' => $appointment->id],
             );
-            $message = implode("\n", [
+            $messageLines = [];
+            if (filled($appointment->name)) {
+                $messageLines[] = 'Hi '.$appointment->name.',';
+            }
+
+            $messageLines = array_merge($messageLines, [
                 $appointment->status === AppointmentRequest::STATUS_CONFIRMED
                     ? 'Your appointment is confirmed.'
                     : 'Your appointment request has been received.',
@@ -72,25 +79,65 @@ class SendAppointmentPortalLink implements ShouldQueue
                 ),
                 'Manage your appointment: '.$portalUrl,
             ]);
+            $message = implode("\n", $messageLines);
 
             if ($appointment->status === AppointmentRequest::STATUS_CONFIRMED && filled($appointment->intake_token)) {
                 $message .= "\n\nBefore your visit, please fill this short form (takes 1 minute):\n"
                     .route('intake.show', ['token' => $appointment->intake_token]);
             }
 
-            $result = $whatsApp->sendMessage($appointment->phone, $message, $appointment->id);
-            if (! $result['success']) {
-                Log::warning('Appointment portal link WhatsApp message was not accepted.', [
+            $whatsAppAccepted = false;
+            try {
+                $result = $whatsApp->sendMessage($appointment->phone, $message, $appointment->id);
+                $whatsAppAccepted = $result['success'];
+                if (! $whatsAppAccepted) {
+                    Log::warning('Appointment portal link WhatsApp message was not accepted.', [
+                        'appointment_id' => $appointment->id,
+                        'hospital_id' => $this->hospitalId,
+                        'message' => $result['message'],
+                    ]);
+                }
+            } catch (Throwable $exception) {
+                Log::warning('Appointment portal link WhatsApp delivery failed; attempting SMS fallback.', [
                     'appointment_id' => $appointment->id,
                     'hospital_id' => $this->hospitalId,
-                    'message' => $result['message'],
+                    'exception_class' => $exception::class,
                 ]);
+            }
+
+            if (! $whatsAppAccepted) {
+                if (! $notifications->smsIsConfigured()) {
+                    $notifications->recordUnavailableDelivery('sms', 'unconfigured', $appointment->id);
+                    Log::warning('Appointment portal link SMS fallback is not configured.', [
+                        'appointment_id' => $appointment->id,
+                        'hospital_id' => $this->hospitalId,
+                    ]);
+                } else {
+                    try {
+                        if (! $notifications->sendSms($appointment->phone, $message, $appointment->id)) {
+                            Log::warning('Appointment portal link SMS fallback was not accepted.', [
+                                'appointment_id' => $appointment->id,
+                                'hospital_id' => $this->hospitalId,
+                            ]);
+                        }
+                    } catch (MissingProviderCredentialsException $exception) {
+                        $notifications->recordUnavailableDelivery(
+                            'sms',
+                            mb_strtolower($exception->provider),
+                            $appointment->id,
+                        );
+                        Log::warning('Appointment portal link SMS fallback is not configured.', [
+                            'appointment_id' => $appointment->id,
+                            'hospital_id' => $this->hospitalId,
+                        ]);
+                    }
+                }
             }
         } catch (Throwable $exception) {
             Log::error('Unable to send an appointment portal link.', [
                 'appointment_id' => $this->appointmentId,
                 'hospital_id' => $this->hospitalId,
-                'exception' => $exception,
+                'exception_class' => $exception::class,
             ]);
 
             throw $exception;

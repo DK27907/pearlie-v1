@@ -227,6 +227,7 @@ require __DIR__.'/auth.php';
 
 use App\Http\Controllers\Admin\AppointmentController;
 use App\Http\Controllers\Admin\AuditController;
+use App\Http\Controllers\Admin\BroadcastController;
 use App\Http\Controllers\Admin\ConversationController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\EscalationController;
@@ -296,6 +297,10 @@ Route::middleware(['auth', 'hospital.admin', 'password.changed'])
         Route::get('conversations', [ConversationController::class, 'index'])->name('conversations.index');
         Route::get('conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
         Route::get('payments', [PaymentController::class, 'index'])->name('payments.index');
+        Route::get('broadcast', [BroadcastController::class, 'index'])->middleware('feature:booking')->name('broadcast.index');
+        Route::post('broadcast', [BroadcastController::class, 'send'])
+            ->middleware(['feature:booking', 'throttle:10,1'])
+            ->name('broadcast.send');
         Route::get('notification-logs', [NotificationLogController::class, 'index'])->name('notification-logs.index');
         Route::get('reports', [ReportController::class, 'index'])->name('reports.index');
         Route::get('reports/export', [ReportController::class, 'exportCsv'])->name('reports.export');
@@ -381,6 +386,10 @@ Route::middleware(['auth', 'hospital.admin', 'password.changed'])
         Route::get('appointments/export', [AppointmentController::class, 'exportCsv'])->middleware('feature:booking')->name('appointments.exportCsv');
         Route::get('appointments/{id}', [AppointmentController::class, 'show'])->middleware('feature:booking')->name('appointments.show');
         Route::post('appointments/{id}/status', [AppointmentController::class, 'updateStatus'])->middleware('feature:booking')->name('appointments.updateStatus');
+        Route::post('appointments/{id}/resend-notification', [AppointmentController::class, 'resendNotification'])
+            ->whereNumber('id')
+            ->middleware(['feature:booking', 'throttle:10,1'])
+            ->name('appointments.resend-notification');
         Route::post('appointments/{id}/confirm', [AppointmentController::class, 'confirm'])->middleware('feature:booking')->name('appointments.confirm');
         Route::post('appointments/{id}/mark-paid', [AppointmentController::class, 'markPaid'])->middleware('feature:booking')->name('appointments.mark-paid');
         Route::post('appointments/{id}/no-show', [AppointmentController::class, 'markNoShow'])->middleware('feature:booking')->name('appointments.no-show');

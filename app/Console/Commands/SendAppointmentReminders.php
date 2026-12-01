@@ -25,13 +25,13 @@ class SendAppointmentReminders extends Command
 
             try {
                 foreach ($announcements->scheduleReminderAnnouncements($hospital) as $announcement) {
-                    $announcements->sendAnnouncement($announcement);
+                    $announcements->dispatchAnnouncement($announcement);
                     $announcement->refresh();
                     if ($announcement->status === 'failed') {
                         $failed = true;
                         $this->error("Hospital {$hospital->id}: reminder announcement {$announcement->id} failed.");
                     } else {
-                        $this->info("Hospital {$hospital->id}: reminder announcement {$announcement->id} processed.");
+                        $this->info("Hospital {$hospital->id}: reminder announcement {$announcement->id} queued.");
                     }
                 }
             } catch (Throwable $exception) {

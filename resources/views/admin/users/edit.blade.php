@@ -89,5 +89,30 @@
             <button type="submit" class="rounded-lg bg-cyan-700 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-800">Save changes</button>
         </div>
     </form>
+
+    @if ($user->role === 'patient')
+        <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="patient-notifications-heading">
+            <div>
+                <h2 id="patient-notifications-heading" class="text-lg font-semibold text-slate-900">Recent notifications</h2>
+                <p class="mt-1 text-sm text-slate-600">The five most recent messages sent for this patient’s appointments.</p>
+            </div>
+            @forelse ($recentNotifications as $notification)
+                <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-sm">
+                    <div>
+                        <span class="font-medium capitalize text-slate-900">{{ $notification->channel }}</span>
+                        <span class="ml-2 capitalize text-slate-600">{{ $notification->status }}</span>
+                        @if ($notification->failure_code)
+                            <span class="ml-2 text-rose-700">{{ $notification->failure_code }}</span>
+                        @endif
+                    </div>
+                    <time class="text-slate-500" datetime="{{ $notification->created_at?->toIso8601String() }}">
+                        {{ $notification->created_at?->format('M j, Y g:i a') ?? 'Unknown time' }}
+                    </time>
+                </div>
+            @empty
+                <p class="border-t border-slate-100 pt-3 text-sm text-slate-600">No notifications have been recorded for this patient.</p>
+            @endforelse
+        </section>
+    @endif
 </div>
 @endsection

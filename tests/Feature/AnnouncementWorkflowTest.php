@@ -15,6 +15,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -185,6 +186,7 @@ class AnnouncementWorkflowTest extends TestCase
 
     public function test_due_scheduled_announcements_send_without_sending_future_announcements(): void
     {
+        Bus::fake();
         $this->travelTo(CarbonImmutable::parse('2026-10-22 08:00:00'));
         $hospital = Hospital::factory()->create();
         app()->instance('currentHospital', $hospital);
@@ -221,12 +223,14 @@ class AnnouncementWorkflowTest extends TestCase
         $result = app(AnnouncementService::class)->sendDueAnnouncements();
 
         $this->assertSame(['processed' => 1, 'failed' => 0], $result);
-        $this->assertSame('sent', $dueAnnouncement->fresh()->status);
+        $this->assertSame('queued', $dueAnnouncement->fresh()->status);
+        Bus::assertBatchCount(1);
         $this->assertSame('scheduled', $futureAnnouncement->fresh()->status);
     }
 
     public function test_reminder_command_only_processes_hospitals_with_reminders_enabled(): void
     {
+        Bus::fake();
         $this->travelTo(CarbonImmutable::parse('2026-10-22 08:00:00'));
         $enabledHospital = Hospital::factory()->create([
             'reminder_enabled' => true,
@@ -333,6 +337,7 @@ class AnnouncementWorkflowTest extends TestCase
 
     public function test_appointment_23_hours_away_sends_a_dynamic_whatsapp_reminder(): void
     {
+        Bus::fake();
         $this->travelTo(CarbonImmutable::parse('2026-10-22 08:00:00'));
         $hospital = Hospital::factory()->create(['reminder_enabled' => true]);
         app()->instance('currentHospital', $hospital);
@@ -379,8 +384,20 @@ class AnnouncementWorkflowTest extends TestCase
             'reminder_appointment_id' => $appointment->id,
             'reminder_stage' => '24h',
             'channel' => 'whatsapp',
-            'status' => 'sent',
+            'status' => 'queued',
         ]);
+        $primaryReminder = Announcement::query()
+            ->where('hospital_id', $hospital->id)
+            ->where('reminder_appointment_id', $appointment->id)
+            ->where('reminder_stage', '24h')
+            ->firstOrFail();
+        app(AnnouncementService::class)->sendRecipient(
+            $primaryReminder->id,
+            $appointment->id,
+            $hospital->id,
+        );
+        $this->assertSame('sent', $primaryReminder->fresh()->status);
+        $this->assertNotNull($appointment->fresh()->reminder_sent_at);
 
         $this->travelTo(CarbonImmutable::parse('2026-10-23 05:00:00'));
         $exitCode = Artisan::call('appointments:send-reminders');
@@ -391,8 +408,21 @@ class AnnouncementWorkflowTest extends TestCase
             'reminder_appointment_id' => $appointment->id,
             'reminder_stage' => '2h',
             'channel' => 'whatsapp',
-            'status' => 'sent',
+            'status' => 'queued',
         ]);
+        $twoHourReminder = Announcement::query()
+            ->where('hospital_id', $hospital->id)
+            ->where('reminder_appointment_id', $appointment->id)
+            ->where('reminder_stage', '2h')
+            ->firstOrFail();
+        app(AnnouncementService::class)->sendRecipient(
+            $twoHourReminder->id,
+            $appointment->id,
+            $hospital->id,
+        );
+        $this->assertSame('sent', $twoHourReminder->fresh()->status);
+        $this->assertNotNull($appointment->fresh()->reminder_sent_at);
+        Bus::assertBatchCount(2);
     }
 
     public function test_production_log_sms_reminder_records_delivery_for_its_appointment_without_http(): void

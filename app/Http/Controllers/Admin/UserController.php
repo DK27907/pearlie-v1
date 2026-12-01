@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\Hospital;
+use App\Models\NotificationLog;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -61,10 +62,25 @@ class UserController extends Controller
     {
         $record = $this->scopedUser($request, $user);
         Gate::authorize('view', $record);
+        $hospitalId = (int) $request->user()->hospital_id;
+        $recentNotifications = collect();
+
+        if ($record->role === 'patient') {
+            $recentNotifications = NotificationLog::query()
+                ->where('hospital_id', $hospitalId)
+                ->whereHas('appointment', fn (Builder $query) => $query
+                    ->where('hospital_id', $hospitalId)
+                    ->where('patient_id', $record->id))
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->limit(5)
+                ->get();
+        }
 
         return view('admin.users.edit', [
             'user' => $record,
             'roles' => self::MANAGED_ROLES,
+            'recentNotifications' => $recentNotifications,
         ]);
     }
 

@@ -2,12 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendAppointmentConfirmation;
 use App\Models\AppointmentRequest;
 use App\Models\Hospital;
 use App\Models\User;
-use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Mockery;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class AdminAppointmentConfirmationTest extends TestCase
@@ -16,6 +16,7 @@ class AdminAppointmentConfirmationTest extends TestCase
 
     public function test_admin_confirmation_updates_status_timestamp_and_notifies_patient_once(): void
     {
+        Queue::fake();
         $hospital = Hospital::factory()->create([
             'subscription_plan' => 'enterprise',
             'subscription_status' => 'active',
@@ -40,21 +41,11 @@ class AdminAppointmentConfirmationTest extends TestCase
 
         $this->freezeTime();
         $confirmedAt = now();
-        $this->mock(NotificationService::class)
-            ->shouldReceive('sendSms')
-            ->once()
-            ->with('254748249882', Mockery::on(
-                fn (string $message): bool => str_contains(
-                    $message,
-                    'appointment request (reference '.$appointment->booking_reference.') has been confirmed',
-                ),
-            ), $appointment->id)
-            ->andReturnTrue();
 
         $this->actingAs($admin)
             ->post(route('admin.appointments.confirm', $appointment->id))
             ->assertRedirect(route('admin.appointments.show', $appointment->id))
-            ->assertSessionHas('status', 'Appointment confirmed and patient notified.');
+            ->assertSessionHas('status', 'Appointment confirmed; patient notification queued.');
 
         $confirmedAppointment = $appointment->fresh();
         $this->assertSame(AppointmentRequest::STATUS_CONFIRMED, $confirmedAppointment->status);
@@ -62,14 +53,33 @@ class AdminAppointmentConfirmationTest extends TestCase
             $confirmedAt->toDateTimeString(),
             $confirmedAppointment->status_updated_at->toDateTimeString(),
         );
+        $queueConnection = config('queue.default');
+        $queueName = config('queue.connections.'.$queueConnection.'.queue', 'default');
+        Queue::assertPushedOn($queueName, SendAppointmentConfirmation::class, fn (
+            SendAppointmentConfirmation $job,
+        ): bool => $job->connection === $queueConnection);
 
         $this->actingAs($admin)
             ->post(route('admin.appointments.confirm', $appointment->id))
-            ->assertSessionHas('status', 'Appointment confirmed and patient notified.');
+            ->assertSessionHas('status', 'Appointment is already confirmed.');
 
         $this->assertSame(
             $confirmedAt->toDateTimeString(),
             $appointment->fresh()->status_updated_at->toDateTimeString(),
         );
+        Queue::assertPushed(SendAppointmentConfirmation::class, 1);
+    }
+
+    public function test_pending_appointment_does_not_dispatch_confirmation_until_confirmed(): void
+    {
+        Queue::fake();
+        $hospital = Hospital::factory()->create();
+        app()->instance('currentHospital', $hospital);
+
+        AppointmentRequest::factory()->for($hospital)->create([
+            'status' => AppointmentRequest::STATUS_PENDING,
+        ]);
+
+        Queue::assertNothingPushed();
     }
 }

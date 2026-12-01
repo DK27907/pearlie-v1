@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Jobs\SendAppointmentPortalLink;
+use App\Jobs\SendAppointmentConfirmation;
 use App\Traits\BelongsToHospital;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -33,12 +33,17 @@ class AppointmentRequest extends Model
                 ])->saveQuietly();
             }
 
-            DB::afterCommit(static function () use ($appointment): void {
-                SendAppointmentPortalLink::dispatch(
-                    (int) $appointment->id,
-                    (int) $appointment->hospital_id,
-                )->onConnection('database')->onQueue('portal-links');
-            });
+            if ($appointment->status === self::STATUS_CONFIRMED) {
+                DB::afterCommit(static function () use ($appointment): void {
+                    $connection = config('queue.default');
+
+                    SendAppointmentConfirmation::dispatch(
+                        (int) $appointment->id,
+                        (int) $appointment->hospital_id,
+                    )->onConnection($connection)
+                        ->onQueue(config('queue.connections.'.$connection.'.queue', 'default'));
+                });
+            }
         });
 
         static::updating(static function (self $appointment): void {
@@ -53,10 +58,13 @@ class AppointmentRequest extends Model
         static::updated(static function (self $appointment): void {
             if ($appointment->wasChanged('status') && $appointment->status === self::STATUS_CONFIRMED) {
                 DB::afterCommit(static function () use ($appointment): void {
-                    SendAppointmentPortalLink::dispatch(
+                    $connection = config('queue.default');
+
+                    SendAppointmentConfirmation::dispatch(
                         (int) $appointment->id,
                         (int) $appointment->hospital_id,
-                    )->onConnection('database')->onQueue('portal-links');
+                    )->onConnection($connection)
+                        ->onQueue(config('queue.connections.'.$connection.'.queue', 'default'));
                 });
             }
         });
@@ -126,6 +134,7 @@ class AppointmentRequest extends Model
         'payment_amount' => 'float',
         'mpesa_result_code' => 'integer',
         'paid_at' => 'datetime',
+        'reminder_sent_at' => 'datetime',
         'status_updated_at' => 'datetime',
         'confirmed_by_doctor_at' => 'datetime',
         'patient_confirmed_at' => 'datetime',
@@ -211,6 +220,46 @@ class AppointmentRequest extends Model
         return $this->hasMany(AppointmentHistory::class, 'appointment_request_id')
             ->orderByDesc('created_at')
             ->orderByDesc('id');
+    }
+
+    public function notificationLogs(): HasMany
+    {
+        return $this->hasMany(NotificationLog::class, 'appointment_request_id')
+            ->where('hospital_id', $this->hospital_id)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+    }
+
+    public function latestWhatsAppNotification(): HasOne
+    {
+        $hospitalId = app()->bound('currentHospital')
+            ? app('currentHospital')?->id
+            : null;
+        $hospitalId ??= $this->hospital_id;
+
+        return $this->hasOne(NotificationLog::class, 'appointment_request_id')
+            ->ofMany(
+                ['created_at' => 'max', 'id' => 'max'],
+                fn (Builder $query) => $query
+                    ->where('hospital_id', $hospitalId)
+                    ->where('channel', 'whatsapp'),
+            );
+    }
+
+    public function latestSmsNotification(): HasOne
+    {
+        $hospitalId = app()->bound('currentHospital')
+            ? app('currentHospital')?->id
+            : null;
+        $hospitalId ??= $this->hospital_id;
+
+        return $this->hasOne(NotificationLog::class, 'appointment_request_id')
+            ->ofMany(
+                ['created_at' => 'max', 'id' => 'max'],
+                fn (Builder $query) => $query
+                    ->where('hospital_id', $hospitalId)
+                    ->where('channel', 'sms'),
+            );
     }
 
     public static function statuses(): array

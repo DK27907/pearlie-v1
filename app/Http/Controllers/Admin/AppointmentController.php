@@ -4,28 +4,30 @@ namespace App\Http\Controllers\Admin;
 
 use App\Exceptions\AppointmentLifecycleException;
 use App\Http\Controllers\Controller;
+use App\Jobs\SendAppointmentConfirmation;
 use App\Models\AppointmentRequest;
 use App\Models\DoctorAvailability;
 use App\Models\Hospital;
+use App\Models\NotificationLog;
 use App\Models\User;
 use App\Services\AppointmentLifecycleService;
 use App\Services\DoctorAvailabilityService;
 use App\Services\NoShowService;
-use App\Services\NotificationService;
 use App\Services\PaymentLifecycleService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
 
 class AppointmentController extends Controller
 {
     public function index(Request $request)
     {
-        $query = AppointmentRequest::query();
+        $query = AppointmentRequest::query()->with([
+            'latestWhatsAppNotification',
+            'latestSmsNotification',
+        ]);
 
         if ($q = $request->input('q')) {
             $query->where(function ($r) use ($q) {
@@ -84,20 +86,61 @@ class AppointmentController extends Controller
             ])->save();
         }
 
-        $notified = $wasConfirmed || $this->notifyPatientOfConfirmation($appt);
-
         return redirect()->route('admin.appointments.show', $appt->id)->with(
-            $notified ? 'status' : 'error',
-            $notified ? 'Appointment confirmed and patient notified.' : 'Appointment confirmed, but the patient notification could not be sent.'
+            'status',
+            $wasConfirmed
+                ? 'Appointment is already confirmed.'
+                : 'Appointment confirmed; patient notification queued.',
         );
+    }
+
+    public function resendNotification(int $id): RedirectResponse
+    {
+        $currentHospital = hospital();
+        abort_unless($currentHospital instanceof Hospital, 403, 'No hospital is bound to this request.');
+        $appointment = AppointmentRequest::query()
+            ->where('hospital_id', $currentHospital->id)
+            ->findOrFail($id);
+        abort_unless(
+            $appointment->status === AppointmentRequest::STATUS_CONFIRMED,
+            422,
+            'Only confirmed appointments can receive a confirmation resend.',
+        );
+
+        $connection = config('queue.default');
+
+        SendAppointmentConfirmation::dispatch(
+            (int) $appointment->id,
+            (int) $currentHospital->id,
+        )->onConnection($connection)
+            ->onQueue(config('queue.connections.'.$connection.'.queue', 'default'));
+
+        return redirect()
+            ->route('admin.appointments.show', $appointment->id)
+            ->with('status', 'Appointment confirmation notification queued for resend.');
     }
 
     public function show(int $id)
     {
-        $appt = AppointmentRequest::query()->with(['receipt', 'paidBy'])->findOrFail($id);
+        $currentHospital = hospital();
+        abort_unless($currentHospital instanceof Hospital, 403, 'No hospital is bound to this request.');
+        $appt = AppointmentRequest::query()
+            ->where('hospital_id', $currentHospital->id)
+            ->with(['receipt', 'paidBy', 'histories', 'notificationLogs'])
+            ->findOrFail($id);
+        $patientNotificationLogs = NotificationLog::query()
+            ->where('hospital_id', $currentHospital->id)
+            ->whereHas('appointment', fn ($query) => $query
+                ->where('hospital_id', $currentHospital->id)
+                ->where('phone', $appt->phone))
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get();
 
         return view('admin.appointments.show', [
             'appt' => $appt,
+            'patientNotificationLogs' => $patientNotificationLogs,
             'doctors' => hospital()->doctors()->where('is_active', true)->orderBy('name')->get(),
             'repeatNoShowCount' => max(
                 0,
@@ -260,53 +303,11 @@ class AppointmentController extends Controller
         }
 
         $statusMessage = 'Appointment status updated.';
-        $flashType = 'status';
         if ($appt->status === AppointmentRequest::STATUS_CONFIRMED && ! $wasConfirmed) {
-            $flashType = $this->notifyPatientOfConfirmation($appt) ? 'status' : 'error';
-            $statusMessage = $flashType === 'status'
-                ? 'Appointment confirmed and patient notified.'
-                : 'Appointment confirmed, but the patient notification could not be sent.';
+            $statusMessage = 'Appointment confirmed; patient notification queued.';
         }
 
-        return redirect()->route('admin.appointments.show', $appt->id)->with($flashType, $statusMessage);
-    }
-
-    private function notifyPatientOfConfirmation(AppointmentRequest $appointment): bool
-    {
-        if (! $appointment->phone) {
-            Log::warning('Appointment confirmed without a patient phone number.', ['appointment_id' => $appointment->id]);
-
-            return false;
-        }
-
-        try {
-            $reference = filled($appointment->booking_reference)
-                ? ' (reference '.$appointment->booking_reference.')'
-                : '';
-            $message = sprintf(
-                'Hello %s, your %s appointment request%s has been confirmed. Our team will contact you with the final details.',
-                $appointment->name ?: 'Patient',
-                pearlie_config('hospital.name'),
-                $reference,
-            )."\nManage your appointment: ".URL::temporarySignedRoute(
-                'patient-portal.show',
-                now()->addDays(7),
-                ['appointment' => $appointment->id],
-            );
-            if (filled($appointment->intake_token)) {
-                $message .= "\nBefore your visit, please fill this short form (takes 1 minute): "
-                    .route('intake.show', ['token' => $appointment->intake_token]);
-            }
-
-            return app(NotificationService::class)->sendSms($appointment->phone, $message, $appointment->id);
-        } catch (\Throwable $e) {
-            Log::error('Failed to notify patient after appointment confirmation.', [
-                'appointment_id' => $appointment->id,
-                'error' => $e->getMessage(),
-            ]);
-
-            return false;
-        }
+        return redirect()->route('admin.appointments.show', $appt->id)->with('status', $statusMessage);
     }
 
     public function bulkAction(Request $request)
@@ -327,25 +328,17 @@ class AppointmentController extends Controller
         if ($action === 'update_status') {
             $status = $request->input('status');
             $appointments = AppointmentRequest::whereIn('id', $ids)->get();
-            $notificationFailures = 0;
 
             foreach ($appointments as $appointment) {
-                $wasConfirmed = $appointment->status === AppointmentRequest::STATUS_CONFIRMED;
                 $appointment->status = $status;
                 $appointment->save();
-
-                if ($status === AppointmentRequest::STATUS_CONFIRMED && ! $wasConfirmed && ! $this->notifyPatientOfConfirmation($appointment)) {
-                    $notificationFailures++;
-                }
             }
 
             return redirect()->back()->with(
-                $notificationFailures > 0 ? 'error' : 'status',
-                $notificationFailures > 0
-                    ? "Statuses updated, but {$notificationFailures} patient notification(s) could not be sent."
-                    : ($status === AppointmentRequest::STATUS_CONFIRMED
-                        ? 'Statuses updated and confirmed patients notified.'
-                        : 'Statuses updated.')
+                'status',
+                $status === AppointmentRequest::STATUS_CONFIRMED
+                    ? 'Statuses updated; patient confirmations queued.'
+                    : 'Statuses updated.',
             );
         }
 
