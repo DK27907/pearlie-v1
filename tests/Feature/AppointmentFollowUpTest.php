@@ -3,15 +3,20 @@
 namespace Tests\Feature;
 
 use App\Models\AppointmentRequest;
+use App\Models\DoctorAvailability;
 use App\Models\Hospital;
 use App\Models\HospitalIntegrationCredential;
+use App\Models\Service;
 use App\Models\User;
 use App\Services\AppointmentFollowUpService;
+use App\Services\BookingChatService;
 use App\Services\HospitalSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class AppointmentFollowUpTest extends TestCase
@@ -186,7 +191,179 @@ class AppointmentFollowUpTest extends TestCase
             'status' => 'sent',
         ]);
         Http::assertSent(fn ($request): bool => str_contains($request->url(), 'api.twilio.com')
-            && $request->method() === 'POST');
+            && $request->method() === 'POST'
+            && str_contains((string) $request['Body'], '/p/'.$appointment->id.'/feedback?')
+            && ! str_contains(mb_strtolower((string) $request['Body']), 'reply with a number'));
+    }
+
+    public function test_sms_follow_up_remains_retryable_when_no_valid_feedback_url_is_available(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-15 12:00:00'));
+        $hospital = Hospital::factory()->create([
+            'is_active' => true,
+            'subscription_status' => 'active',
+        ]);
+        app()->instance('currentHospital', $hospital);
+        (new HospitalSettings)->for($hospital)->setCredential(
+            HospitalIntegrationCredential::PROVIDER_SMS,
+            [
+                'provider' => 'twilio',
+                'account_sid' => 'AC'.str_repeat('a', 32),
+                'auth_token' => str_repeat('t', 32),
+                'from_number' => '+15005550006',
+            ],
+        );
+        $appointment = AppointmentRequest::factory()->create([
+            'hospital_id' => $hospital->id,
+            'status' => AppointmentRequest::STATUS_COMPLETED,
+        ]);
+        DB::table('appointment_requests')
+            ->where('id', $appointment->id)
+            ->update(['updated_at' => now()->subHours(25)]);
+        config(['app.url' => 'not-a-valid-url']);
+        Http::preventStrayRequests();
+
+        $this->artisan('appointments:send-follow-ups')->assertFailed();
+
+        $this->assertNull($appointment->fresh()->feedback_requested_at);
+        Http::assertNothingSent();
+    }
+
+    public function test_walk_in_booking_receives_feedback_and_matches_a_whatsapp_rating(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-15 12:00:00'));
+        $hospital = Hospital::factory()->create([
+            'is_active' => true,
+            'subscription_status' => 'active',
+            'settings' => ['google_review_url' => 'https://reviews.example.test/walk-in-hospital'],
+        ]);
+        app()->instance('currentHospital', $hospital);
+        $doctor = User::factory()->create([
+            'hospital_id' => $hospital->id,
+            'is_doctor' => true,
+            'is_active' => true,
+            'name' => 'Amina Njeri',
+        ]);
+        $service = Service::query()->create([
+            'hospital_id' => $hospital->id,
+            'name' => 'Walk-In Consultation',
+            'price' => 0,
+            'duration_minutes' => 30,
+            'is_active' => true,
+        ]);
+        DoctorAvailability::query()->create([
+            'hospital_id' => $hospital->id,
+            'doctor_id' => $doctor->id,
+            'day_of_week' => CarbonImmutable::parse('2026-11-20')->dayOfWeek,
+            'start_time' => '09:00',
+            'end_time' => '10:00',
+            'slot_duration_minutes' => 30,
+            'max_patients_per_slot' => 1,
+            'is_active' => true,
+        ]);
+        (new HospitalSettings)->for($hospital)->setCredential(
+            HospitalIntegrationCredential::PROVIDER_WHATSAPP,
+            [
+                'phone_number_id' => '123456789012346',
+                'access_token' => 'EAA'.str_repeat('B', 60),
+                'api_version' => 'v20.0',
+            ],
+        );
+        Queue::fake();
+        $appointment = app(BookingChatService::class)->createBookingFromData($hospital, [
+            'service_id' => (int) $service->id,
+            'doctor_id' => (int) $doctor->id,
+            'date' => '2026-11-20',
+            'time' => '09:00',
+            'patient_name' => 'Walk-In Feedback Patient',
+            'phone' => '0700000000',
+            'session_id' => 'walk-in-feedback-session',
+        ]);
+        $appointment->forceFill([
+            'status' => AppointmentRequest::STATUS_COMPLETED,
+        ])->save();
+        DB::table('appointment_requests')
+            ->where('id', $appointment->id)
+            ->update(['updated_at' => now()->subHours(25)]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://graph.facebook.com/*' => Http::response([
+                'messages' => [['id' => 'wamid.walk-in-feedback']],
+            ], 200),
+        ]);
+
+        $this->artisan('appointments:send-follow-ups')->assertSuccessful();
+
+        $this->assertNotNull($appointment->fresh()->feedback_requested_at);
+        $this->assertNotEmpty($appointment->fresh()->feedback_identity_hash);
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), 'graph.facebook.com')
+            && str_contains($request['text']['body'], 'Please reply with a number'));
+
+        $reply = app(BookingChatService::class)->handle(
+            '254700000000',
+            '5',
+            'whatsapp',
+            '254700000000',
+        );
+
+        $this->assertSame('appointment_feedback', $reply->source);
+        $this->assertStringContainsString('https://reviews.example.test/walk-in-hospital', $reply->message);
+        $this->assertSame(5, $appointment->fresh()->feedback_score);
+    }
+
+    public function test_signed_feedback_form_records_a_rating_and_shows_the_review_link(): void
+    {
+        $hospital = Hospital::factory()->create([
+            'settings' => ['google_review_url' => 'https://reviews.example.test/feedback-hospital'],
+        ]);
+        app()->instance('currentHospital', $hospital);
+        $appointment = AppointmentRequest::factory()->create([
+            'hospital_id' => $hospital->id,
+            'status' => AppointmentRequest::STATUS_COMPLETED,
+            'feedback_requested_at' => now()->subMinutes(5),
+        ]);
+        $expiresAt = now()->addDays(7);
+        $feedbackUrl = URL::temporarySignedRoute(
+            'patient-portal.feedback',
+            $expiresAt,
+            ['appointment' => $appointment->id],
+        );
+        $submitUrl = URL::temporarySignedRoute(
+            'patient-portal.feedback.submit',
+            $expiresAt,
+            ['appointment' => $appointment->id],
+        );
+
+        $this->get($feedbackUrl)->assertOk()->assertSee('How was your visit?');
+        $this->post($submitUrl, ['score' => 5])
+            ->assertRedirect()
+            ->assertSessionHas('status');
+
+        $this->assertSame(5, $appointment->fresh()->feedback_score);
+        $this->get($feedbackUrl)
+            ->assertOk()
+            ->assertSee('https://reviews.example.test/feedback-hospital')
+            ->assertSee('already been recorded');
+        $this->post($submitUrl, ['score' => 1])->assertRedirect();
+        $this->assertSame(5, $appointment->fresh()->feedback_score);
+    }
+
+    public function test_signed_feedback_form_rejects_a_tampered_appointment_id(): void
+    {
+        $hospital = Hospital::factory()->create();
+        $appointment = AppointmentRequest::factory()->create([
+            'hospital_id' => $hospital->id,
+            'status' => AppointmentRequest::STATUS_COMPLETED,
+            'feedback_requested_at' => now(),
+        ]);
+        $signedUrl = URL::temporarySignedRoute(
+            'patient-portal.feedback',
+            now()->addDay(),
+            ['appointment' => $appointment->id],
+        );
+
+        $this->get(str_replace('/'.$appointment->id.'/feedback', '/999999/feedback', $signedUrl))
+            ->assertForbidden();
     }
 
     public function test_hospital_admin_can_save_a_google_review_url_for_feedback_replies(): void

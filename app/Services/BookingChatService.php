@@ -138,7 +138,7 @@ class BookingChatService
             ]);
         }
 
-        $appointment = DB::transaction(function () use ($data, $service, $paymentMode): AppointmentRequest {
+        $appointment = DB::transaction(function () use ($data, $hospital, $service, $paymentMode): AppointmentRequest {
             $appointment = $this->availability->bookAppointment(
                 $data['date'],
                 $data['time'],
@@ -169,6 +169,11 @@ class BookingChatService
                 'payment_method' => $paymentMode === Hospital::BOOKING_PAYMENT_MODE_NONE ? null : $paymentMode,
                 'payment_due_at' => $paymentMode === Hospital::BOOKING_PAYMENT_MODE_NONE ? null : 'at_hospital',
                 'payment_amount' => $paymentMode === Hospital::BOOKING_PAYMENT_MODE_NONE ? 0 : $amount,
+                'feedback_identity_hash' => $this->appointmentFollowUps->identityHash(
+                    $hospital,
+                    'whatsapp',
+                    (string) $data['phone'],
+                ),
             ])->save();
 
             if ($paymentMode !== Hospital::BOOKING_PAYMENT_MODE_MPESA) {
@@ -2189,11 +2194,11 @@ class BookingChatService
 
         if ($profileIdentity !== null) {
             $appointment->forceFill([
-                'feedback_identity_hash' => hash('sha256', implode(':', [
-                    $hospital->id,
+                'feedback_identity_hash' => $this->appointmentFollowUps->identityHash(
+                    $hospital,
                     $channel,
                     $profileIdentity,
-                ])),
+                ),
             ])->save();
         }
 

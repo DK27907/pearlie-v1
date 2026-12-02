@@ -115,6 +115,14 @@ Route::get('/p/{appointment}/calendar', [PatientPortalController::class, 'calend
     ->whereNumber('appointment')
     ->middleware('signed')
     ->name('patient-portal.calendar');
+Route::get('/p/{appointment}/feedback', [PatientPortalController::class, 'feedback'])
+    ->whereNumber('appointment')
+    ->middleware(['signed', 'throttle:30,1'])
+    ->name('patient-portal.feedback');
+Route::post('/p/{appointment}/feedback', [PatientPortalController::class, 'submitFeedback'])
+    ->whereNumber('appointment')
+    ->middleware(['signed', 'throttle:10,1'])
+    ->name('patient-portal.feedback.submit');
 Route::get('/intake/thank-you/{appointment}', [IntakeFormController::class, 'thankYou'])
     ->whereNumber('appointment')
     ->name('intake.thank-you');

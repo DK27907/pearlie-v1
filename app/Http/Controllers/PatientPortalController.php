@@ -7,6 +7,7 @@ use App\Models\AppointmentRequest;
 use App\Models\Hospital;
 use App\Models\Service;
 use App\Models\User;
+use App\Services\AppointmentFollowUpService;
 use App\Services\AppointmentLifecycleService;
 use App\Services\DoctorAvailabilityService;
 use App\Services\WhatsAppService;
@@ -207,6 +208,58 @@ class PatientPortalController extends Controller
             'Content-Type' => 'text/calendar; charset=utf-8',
             'Content-Disposition' => 'attachment; filename="appointment-'.$appointment->id.'.ics"',
         ]);
+    }
+
+    public function feedback(int $appointment): View
+    {
+        $appointment = $this->appointmentForPortal($appointment);
+        abort_unless(
+            $appointment->status === AppointmentRequest::STATUS_COMPLETED
+                && $appointment->feedback_requested_at !== null,
+            404,
+        );
+        $expiresAt = $this->signedExpiresAt();
+
+        return view('portal.feedback', [
+            'appointment' => $appointment,
+            'hospital' => $appointment->hospital,
+            'feedbackAlreadySubmitted' => $appointment->feedback_score !== null,
+            'submitUrl' => URL::temporarySignedRoute(
+                'patient-portal.feedback.submit',
+                $expiresAt,
+                ['appointment' => $appointment->id],
+            ),
+        ]);
+    }
+
+    public function submitFeedback(
+        Request $request,
+        int $appointment,
+        AppointmentFollowUpService $followUps,
+    ): RedirectResponse {
+        $validated = $request->validate([
+            'score' => ['required', 'integer', 'between:1,5'],
+        ]);
+        $appointment = $this->appointmentForPortal($appointment);
+        abort_unless(
+            $appointment->status === AppointmentRequest::STATUS_COMPLETED
+                && $appointment->feedback_requested_at !== null,
+            404,
+        );
+
+        $response = $followUps->captureScore(
+            $appointment->hospital,
+            (int) $appointment->id,
+            (int) $validated['score'],
+        );
+        abort_if($response === null, 404);
+
+        return redirect()
+            ->route('patient-portal.feedback', [
+                'appointment' => $appointment->id,
+                ...$this->signedQuery('patient-portal.feedback', (int) $appointment->id),
+            ])
+            ->with('status', $response);
     }
 
     private function appointmentForPortal(int $appointmentId): AppointmentRequest
