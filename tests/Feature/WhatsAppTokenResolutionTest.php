@@ -75,6 +75,33 @@ class WhatsAppTokenResolutionTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_blank_global_token_is_treated_as_unconfigured_when_resolving_tenant_verify_token(): void
+    {
+        $hospital = Hospital::factory()->create([
+            'whatsapp_verify_token' => 'tenant-verify-token',
+        ]);
+        config([
+            'integrations.allow_global_fallback' => true,
+            'whatsapp.access_token' => '',
+            'whatsapp.phone_number_id' => '',
+        ]);
+
+        $resolved = app(ProviderCredentialResolver::class)->resolve(
+            $hospital,
+            'WhatsApp',
+            (array) config('whatsapp'),
+            [
+                'phone_number_id' => 'whatsapp_phone_number_id',
+                'access_token' => 'whatsapp_access_token',
+                'verify_token' => 'whatsapp_verify_token',
+            ],
+            ['verify_token'],
+        );
+
+        $this->assertSame('tenant-verify-token', $resolved['verify_token']);
+        $this->assertArrayNotHasKey('access_token', $resolved);
+    }
+
     public function test_rejects_malformed_legacy_fallback_when_integration_token_is_missing(): void
     {
         $hospital = $this->createHospitalWithWhatsAppCredentials(null);
