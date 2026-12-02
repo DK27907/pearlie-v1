@@ -7,6 +7,19 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      APP_ENV: testing
+      APP_URL: https://example.test
+      ADMIN_EMAIL: admin+pearl@example.test
+      WHATSAPP_PHONE_NUMBER_ID: ''
+      WHATSAPP_ACCESS_TOKEN: ''
+      WHATSAPP_VERIFY_TOKEN: ''
+      WHATSAPP_APP_SECRET: ''
+      MPESA_CONSUMER_KEY: ''
+      MPESA_CONSUMER_SECRET: ''
+      MPESA_SHORTCODE: '174379'
+      MPESA_PASSKEY: ci-only-mpesa-passkey-123456
+      MPESA_CALLBACK_URL: 'https://example.test/api/payments/confirm/{slug}'
 
     services:
       mysql:

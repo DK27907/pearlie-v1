@@ -88,15 +88,20 @@ class ProviderCredentialResolver
         $resolvedCredentials = array_replace($fallbackConfig, $tenantCredentials);
         $resolvedAccessToken = $resolvedCredentials['access_token'] ?? null;
 
-        if ($isWhatsApp
-            && $resolvedAccessToken !== null
-            && ! $this->isWellFormedWhatsAppAccessToken($resolvedAccessToken)
-        ) {
-            throw MissingProviderCredentialsException::malformedAccessToken(
-                $hospital,
-                $provider,
-                'global configuration',
-            );
+        if ($isWhatsApp) {
+            if (filled($resolvedAccessToken)
+                && ! $this->isWellFormedWhatsAppAccessToken($resolvedAccessToken)
+            ) {
+                throw MissingProviderCredentialsException::malformedAccessToken(
+                    $hospital,
+                    $provider,
+                    'global configuration',
+                );
+            }
+
+            if (! filled($resolvedAccessToken)) {
+                unset($resolvedCredentials['access_token']);
+            }
         }
 
         return $resolvedCredentials;
@@ -122,8 +127,7 @@ class ProviderCredentialResolver
             : $hospital->getAttribute($legacyAttribute);
 
         $integrationToken = $tenantCredentials['access_token'] ?? null;
-        $hasIntegrationToken = array_key_exists('access_token', $tenantCredentials)
-            && $integrationToken !== null;
+        $hasIntegrationToken = filled($integrationToken);
         if ($hasIntegrationToken) {
             if ($this->isWellFormedWhatsAppAccessToken($integrationToken)) {
                 return;
@@ -146,7 +150,9 @@ class ProviderCredentialResolver
             );
         }
 
-        $hasLegacyToken = $legacyAttribute !== null && $legacyToken !== null;
+        unset($tenantCredentials['access_token']);
+
+        $hasLegacyToken = $legacyAttribute !== null && filled($legacyToken);
 
         if ($this->isWellFormedWhatsAppAccessToken($legacyToken)) {
             $tenantCredentials['access_token'] = $legacyToken;
