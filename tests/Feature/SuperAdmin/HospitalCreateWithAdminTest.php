@@ -31,7 +31,9 @@ class HospitalCreateWithAdminTest extends TestCase
         $response->assertRedirect(route('superadmin.hospitals.show', $hospital))
             ->assertSessionHas(
                 'status',
-                'Hospital created. Admin can log in at /h/nairobi-medical-centre/login with admin@nairobi-medical.test. Welcome email queued to admin@nairobi-medical.test.',
+                'Hospital created. Patient chat: '.route('tenant.chat.page', ['slug' => $hospital->slug])
+                    .'. Admin can log in at '.route('tenant.login', ['hospital' => $hospital->slug])
+                    .' with admin@nairobi-medical.test. Welcome email queued to admin@nairobi-medical.test.',
             );
         Mail::assertQueued(HospitalAdminWelcomeMail::class, function (HospitalAdminWelcomeMail $mail) use ($hospital, $admin): bool {
             if (! $mail->hasTo($admin->email) || $mail->hospital->id !== $hospital->id || $mail->admin->id !== $admin->id) {
@@ -70,6 +72,40 @@ class HospitalCreateWithAdminTest extends TestCase
             ->get(route('superadmin.hospitals.create'))
             ->assertSee('<option value="professional" selected>Professional</option>', false)
             ->assertDontSee('<option value="starter" selected>Starter</option>', false);
+    }
+
+    public function test_new_hospital_chat_and_admin_login_links_are_immediately_reachable(): void
+    {
+        Mail::fake();
+        $superAdmin = $this->superAdmin();
+
+        $response = $this->actingAs($superAdmin)->post(
+            route('superadmin.hospitals.store'),
+            $this->hospitalPayload([
+                'name' => 'Nairobi Wellness',
+                'slug' => 'Nairobi Wellness',
+                'admin_email' => 'admin@nairobi-wellness.test',
+            ]),
+        );
+        $hospital = Hospital::withoutGlobalScopes()->where('slug', 'nairobi-wellness')->firstOrFail();
+        $patientChatUrl = route('tenant.chat.page', ['slug' => $hospital->slug]);
+        $adminLoginUrl = route('tenant.login', ['hospital' => $hospital->slug]);
+
+        $this->assertModelExists($hospital);
+        $response->assertRedirect(route('superadmin.hospitals.show', $hospital))
+            ->assertSessionHas(
+                'status',
+                "Hospital created. Patient chat: {$patientChatUrl}. Admin can log in at {$adminLoginUrl} with admin@nairobi-wellness.test. Welcome email queued to admin@nairobi-wellness.test.",
+            );
+        Mail::assertQueued(HospitalAdminWelcomeMail::class);
+        $this->get(route('superadmin.hospitals.show', $hospital))
+            ->assertSee($patientChatUrl, false)
+            ->assertSee($adminLoginUrl, false);
+
+        $this->get($patientChatUrl)->assertOk();
+
+        auth()->logout();
+        $this->get($adminLoginUrl)->assertOk();
     }
 
     public function test_newly_created_hospital_tenant_home_is_reachable_while_super_admin_is_authenticated(): void

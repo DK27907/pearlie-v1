@@ -53,7 +53,7 @@ class HospitalController extends Controller
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'slug' => ['required', 'string', 'max:80', Rule::notIn(['admin', 'api', 'login', 'superadmin']), 'unique:hospitals,slug'],
+            'slug' => ['required', 'string', 'max:80', 'regex:/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/', Rule::notIn(['admin', 'api', 'login', 'superadmin']), 'unique:hospitals,slug'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:40'],
             'emergency_phone' => ['nullable', 'string', 'max:40'],
@@ -92,7 +92,12 @@ class HospitalController extends Controller
         $hospital = $hospitals->createWithAdmin($data);
 
         return redirect()->route('superadmin.hospitals.show', $hospital)
-            ->with('status', "Hospital created. Admin can log in at /h/{$hospital->slug}/login with {$data['admin_email']}. Welcome email queued to {$data['admin_email']}.");
+            ->with(
+                'status',
+                'Hospital created. Patient chat: '.route('tenant.chat.page', ['slug' => $hospital->slug])
+                    .'. Admin can log in at '.route('tenant.login', ['hospital' => $hospital->slug])
+                    ." with {$data['admin_email']}. Welcome email queued to {$data['admin_email']}.",
+            );
     }
 
     public function show(Hospital $hospital): View
@@ -122,7 +127,7 @@ class HospitalController extends Controller
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'slug' => ['required', 'string', 'max:80', Rule::notIn(['admin', 'api', 'login', 'superadmin']), Rule::unique('hospitals', 'slug')->ignore($hospital->id)],
+            'slug' => ['required', 'string', 'max:80', 'regex:/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/', Rule::notIn(['admin', 'api', 'login', 'superadmin']), Rule::unique('hospitals', 'slug')->ignore($hospital->id)],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:40'],
             'emergency_phone' => ['nullable', 'string', 'max:40'],
