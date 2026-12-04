@@ -1,14 +1,66 @@
 {
   "greetings": [
-    "Habari za asubuhi! Karibu. Nikusaidieje leo?",
-    "Niaje? Poa sana! Karibu, nikusaidieje leo?",
-    "Mambo? Poa! Karibu.",
-    "Shikamoo. Marahaba! Karibu, nikusaidieje leo?"
+    "Habari za asubuhi! Karibu [Jina la Hospitali]. Nikusaidieje leo?",
+    "Habari za mchana! Karibu [Jina la Hospitali]. Niko hapa kukusaidia.",
+    "Habari za jioni! Karibu [Jina la Hospitali]. Nikusaidieje?",
+    "Habari! Niko poa, asante. Karibu [Jina la Hospitali]. Nikusaidieje leo?",
+    "Niaje? Poa sana! Karibu [Jina la Hospitali]. Niambie nikusaidieje leo?",
+    "Poa! Karibu [Jina la Hospitali].",
+    "Hatujambo, asante! Karibu [Jina la Hospitali].",
+    "Sijambo kabisa! Karibu [Jina la Hospitali].",
+    "Marahaba! Karibu [Jina la Hospitali]. Nikusaidieje leo?",
+    "Habari! Karibu [Jina la Hospitali]. Uliza swali lako, niko tayari kukusaidia."
   ],
-  "courtesy_phrases": [
+  "bridging_and_clarification": [
+    {
+      "user": "Mnatoa huduma gani?",
+      "response": "Ungependa kujua kuhusu huduma gani hasa?"
+    },
+    {
+      "user": "Mko na huduma hiyo?",
+      "response": "Nitaangalia taarifa kuhusu huduma hiyo. Ungependa kujua nini hasa?"
+    },
+    {
+      "user": "Daktari yupo?",
+      "response": "Nitaangalia taarifa za upatikanaji. Ungependa kujua kuhusu daktari yupi?"
+    },
+    {
+      "user": "Naomba kuuliza.",
+      "response": "Sawa kabisa, uliza swali lako tafadhali."
+    },
+    {
+      "user": "Sijaelewa.",
+      "response": "Samahani kwa hilo. Ungependa nieleze sehemu gani tena?"
+    }
+  ],
+  "booking_language_templates": [
+    {
+      "user": "Nataka kuweka miadi.",
+      "response": "Sawa kabisa! Tafadhali nitumie jina lako kamili, huduma unayohitaji, na siku na saa unayopendelea."
+    },
+    {
+      "user": "Niwekee slot.",
+      "response": "Sawa! Tafadhali nitumie jina lako kamili, huduma unayohitaji, na muda unaopendelea."
+    },
+    {
+      "user": "Nataka kuona daktari.",
+      "response": "Sawa. Ungependa kuonana na daktari kuhusu nini, na siku gani inakufaa?"
+    },
+    {
+      "user": "Naomba kubadilisha muda wa miadi yangu.",
+      "response": "Hakuna shida. Ni tarehe na saa gani mpya ungependa?"
+    },
+    {
+      "user": "Nataka kufuta miadi yangu.",
+      "response": "Nimepokea ombi lako. Tafadhali nithibitishie miadi unayotaka kufuta."
+    }
+  ],
+  "courtesy_and_closing": [
     "Pole sana.",
     "Asante sana.",
     "Karibu sana.",
-    "Tafadhali."
+    "Tafadhali.",
+    "Karibu tena!",
+    "Kwaheri! Uwe na siku njema."
   ]
 }

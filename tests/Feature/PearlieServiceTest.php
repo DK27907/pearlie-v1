@@ -155,10 +155,15 @@ class PearlieServiceTest extends TestCase
 
         Http::assertSent(fn ($request): bool => str_contains(
             $request['messages'][0]['content'],
-            'Demo Hospital Swahili/Sheng linguistic examples (style only; not a source of medical or facility facts).',
+            'The dataset below contains Swahili conversational templates ONLY.',
         ) && str_contains($request['messages'][0]['content'], 'Niaje? Poa sana!')
+            && str_contains($request['messages'][0]['content'], 'Karibu Test Hospital.')
+            && ! str_contains($request['messages'][0]['content'], '[Jina la Hospitali]')
             && ! str_contains($request['messages'][0]['content'], 'KES')
-            && ! str_contains($request['messages'][0]['content'], 'Outpatient'));
+            && ! str_contains($request['messages'][0]['content'], 'Outpatient')
+            && ! str_contains($request['messages'][0]['content'], 'Miadi yako imethibitishwa')
+            && ! str_contains($request['messages'][0]['content'], 'Daktari yupo leo')
+            && ! str_contains($request['messages'][0]['content'], 'bure kabisa'));
     }
 
     public function test_demo_swahili_persona_is_not_injected_for_english_or_other_hospitals(): void
@@ -191,9 +196,9 @@ class PearlieServiceTest extends TestCase
 
         Http::assertSentCount(2);
         Http::assertSent(fn ($request): bool => $request['messages'][count($request['messages']) - 1]['content'] === 'Can you help me?'
-            && ! str_contains($request['messages'][0]['content'], 'Demo Hospital Swahili/Sheng linguistic examples'));
+            && ! str_contains($request['messages'][0]['content'], 'Demo Hospital Swahili/Sheng linguistic templates'));
         Http::assertSent(fn ($request): bool => $request['messages'][count($request['messages']) - 1]['content'] === 'Niaje, naomba msaada.'
-            && ! str_contains($request['messages'][0]['content'], 'Demo Hospital Swahili/Sheng linguistic examples'));
+            && ! str_contains($request['messages'][0]['content'], 'Demo Hospital Swahili/Sheng linguistic templates'));
     }
 
     public function test_named_doctor_selection_is_kept_when_the_patient_replies_with_a_time(): void
