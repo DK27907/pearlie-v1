@@ -8,6 +8,8 @@
             <p class="mt-2 text-sm text-slate-600">A current overview of patient conversations, appointments, and follow-up.</p>
         </header>
 
+        @include('admin.partials.facility-onboarding-checklist', ['steps' => $facility_onboarding_checklist])
+
         <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 3xl:grid-cols-4 5xl:grid-cols-6" aria-label="Hospital statistics">
             @foreach ([
                 ['Total conversations', $total_conversations, 'text-[#1a5276]', '💬'],

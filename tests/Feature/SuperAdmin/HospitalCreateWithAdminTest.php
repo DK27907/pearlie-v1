@@ -8,6 +8,7 @@ use App\Models\Service;
 use App\Models\User;
 use App\Services\HospitalManagementService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
@@ -24,6 +25,7 @@ class HospitalCreateWithAdminTest extends TestCase
 
         $response = $this->actingAs($superAdmin)->post(route('superadmin.hospitals.store'), $this->hospitalPayload());
 
+        $temporaryPassword = $this->temporaryPasswordFromHandoff();
         $hospital = Hospital::withoutGlobalScopes()->where('slug', 'nairobi-medical-centre')->firstOrFail();
         $admin = User::withoutGlobalScopes()->where('email', 'admin@nairobi-medical.test')->firstOrFail();
         $services = Service::withoutGlobalScopes()->where('hospital_id', $hospital->id)->get();
@@ -35,7 +37,7 @@ class HospitalCreateWithAdminTest extends TestCase
                     .'. Admin can log in at '.route('tenant.login', ['hospital' => $hospital->slug])
                     .' with admin@nairobi-medical.test. Welcome email queued to admin@nairobi-medical.test.',
             );
-        Mail::assertQueued(HospitalAdminWelcomeMail::class, function (HospitalAdminWelcomeMail $mail) use ($hospital, $admin): bool {
+        Mail::assertQueued(HospitalAdminWelcomeMail::class, function (HospitalAdminWelcomeMail $mail) use ($hospital, $admin, $temporaryPassword): bool {
             if (! $mail->hasTo($admin->email) || $mail->hospital->id !== $hospital->id || $mail->admin->id !== $admin->id) {
                 return false;
             }
@@ -43,10 +45,10 @@ class HospitalCreateWithAdminTest extends TestCase
             $serializedMail = serialize($mail);
             $rendered = $mail->render();
 
-            return str_contains($rendered, 'SecureStart!2026')
+            return str_contains($rendered, $temporaryPassword)
                 && str_contains($rendered, 'Change this password immediately on first login')
                 && str_contains($rendered, route('tenant.login', ['hospital' => $hospital->slug]))
-                && ! str_contains($serializedMail, 'SecureStart!2026');
+                && ! str_contains($serializedMail, $temporaryPassword);
         });
         $this->assertSame($hospital->id, $admin->hospital_id);
         $this->assertSame('hospital_admin', $admin->role);
@@ -56,7 +58,8 @@ class HospitalCreateWithAdminTest extends TestCase
         $this->assertTrue($admin->is_active);
         $this->assertTrue($admin->must_change_password);
         $this->assertTrue($admin->hasRole('hospital_admin'));
-        $this->assertTrue(Hash::check('SecureStart!2026', $admin->password));
+        $this->assertSame(32, strlen($temporaryPassword));
+        $this->assertTrue(Hash::check($temporaryPassword, $admin->password));
         $this->assertCount(2, $services);
         $this->assertTrue($services->contains(
             fn (Service $service): bool => $service->name === 'General Consultation' && $service->is_active,
@@ -71,7 +74,48 @@ class HospitalCreateWithAdminTest extends TestCase
         $this->actingAs($this->superAdmin())
             ->get(route('superadmin.hospitals.create'))
             ->assertSee('<option value="professional" selected>Professional</option>', false)
-            ->assertDontSee('<option value="starter" selected>Starter</option>', false);
+            ->assertDontSee('<option value="starter" selected>Starter</option>', false)
+            ->assertSee('A secure temporary password will be generated and shown once after creation.')
+            ->assertDontSee('name="admin_password"', false);
+    }
+
+    public function test_generated_handoff_password_is_shown_once_with_copy_details_and_no_store_headers(): void
+    {
+        Mail::fake();
+        $this->actingAs($this->superAdmin())
+            ->post(route('superadmin.hospitals.store'), $this->hospitalPayload());
+
+        $temporaryPassword = $this->temporaryPasswordFromHandoff();
+        $hospital = Hospital::withoutGlobalScopes()->where('slug', 'nairobi-medical-centre')->firstOrFail();
+        $handoffPage = $this->get(route('superadmin.hospitals.show', $hospital));
+
+        $handoffPage->assertSee('Handoff Checklist')
+            ->assertSee(route('tenant.chat.page', ['slug' => $hospital->slug]), false)
+            ->assertSee(route('tenant.login', ['hospital' => $hospital->slug]), false)
+            ->assertSee('admin@nairobi-medical.test')
+            ->assertSee($temporaryPassword)
+            ->assertSee('Copy All Details')
+            ->assertSee('change their password, and go to Integration Settings');
+
+        $this->assertStringContainsString('no-store', (string) $handoffPage->headers->get('Cache-Control'));
+        $this->get(route('superadmin.hospitals.show', $hospital))
+            ->assertDontSee($temporaryPassword);
+    }
+
+    public function test_handoff_password_is_not_disclosed_on_another_hospital_page(): void
+    {
+        Mail::fake();
+        $this->actingAs($this->superAdmin())
+            ->post(route('superadmin.hospitals.store'), $this->hospitalPayload());
+
+        $temporaryPassword = $this->temporaryPasswordFromHandoff();
+        $hospital = Hospital::withoutGlobalScopes()->where('slug', 'nairobi-medical-centre')->firstOrFail();
+        $otherHospital = Hospital::factory()->create();
+
+        $this->get(route('superadmin.hospitals.show', $otherHospital))
+            ->assertDontSee($temporaryPassword);
+        $this->get(route('superadmin.hospitals.show', $hospital))
+            ->assertDontSee($temporaryPassword);
     }
 
     public function test_new_hospital_chat_and_admin_login_links_are_immediately_reachable(): void
@@ -129,6 +173,7 @@ class HospitalCreateWithAdminTest extends TestCase
         Mail::fake();
         $superAdmin = $this->superAdmin();
         $this->actingAs($superAdmin)->post(route('superadmin.hospitals.store'), $this->hospitalPayload());
+        $temporaryPassword = $this->temporaryPasswordFromHandoff();
         auth()->logout();
 
         $this->get(route('tenant.login', ['hospital' => 'nairobi-medical-centre']))
@@ -136,7 +181,7 @@ class HospitalCreateWithAdminTest extends TestCase
 
         $this->post(route('tenant.login.store', ['hospital' => 'nairobi-medical-centre']), [
             'email' => 'admin@nairobi-medical.test',
-            'password' => 'SecureStart!2026',
+            'password' => $temporaryPassword,
         ])->assertRedirect(route('password.force.edit'));
 
         $this->assertAuthenticated();
@@ -204,6 +249,7 @@ class HospitalCreateWithAdminTest extends TestCase
         $attributes = $this->hospitalPayload([
             'slug' => 'professional-plan-default',
             'admin_email' => 'professional-admin@nairobi-medical.test',
+            'admin_password' => 'ServiceOnly!2026',
         ]);
         unset($attributes['subscription_plan']);
 
@@ -221,11 +267,12 @@ class HospitalCreateWithAdminTest extends TestCase
         Mail::fake();
         $superAdmin = $this->superAdmin();
         $this->actingAs($superAdmin)->post(route('superadmin.hospitals.store'), $this->hospitalPayload());
+        $temporaryPassword = $this->temporaryPasswordFromHandoff();
         auth()->logout();
 
         $this->post(route('tenant.login.store', ['hospital' => 'nairobi-medical-centre']), [
             'email' => 'admin@nairobi-medical.test',
-            'password' => 'SecureStart!2026',
+            'password' => $temporaryPassword,
         ])->assertRedirect(route('password.force.edit'));
         $this->assertAuthenticated();
         $this->get(route('admin.dashboard'))->assertRedirect(route('password.force.edit'));
@@ -238,7 +285,9 @@ class HospitalCreateWithAdminTest extends TestCase
 
         $admin = User::withoutGlobalScopes()->where('email', 'admin@nairobi-medical.test')->firstOrFail();
         $this->assertFalse($admin->must_change_password);
-        $this->get(route('admin.dashboard'))->assertOk();
+        $this->get(route('admin.dashboard'))
+            ->assertOk()
+            ->assertSee('Welcome to MediDesk');
     }
 
     public function test_onboarding_keeps_new_admin_and_services_in_the_new_tenant_context(): void
@@ -250,6 +299,7 @@ class HospitalCreateWithAdminTest extends TestCase
         $hospital = app(HospitalManagementService::class)->createWithAdmin($this->hospitalPayload([
             'slug' => 'tenant-context-onboarding',
             'admin_email' => 'context-admin@nairobi-medical.test',
+            'admin_password' => 'ServiceOnly!2026',
         ]));
         $admin = User::withoutGlobalScopes()
             ->where('email', 'context-admin@nairobi-medical.test')
@@ -297,29 +347,28 @@ class HospitalCreateWithAdminTest extends TestCase
         $this->assertDatabaseMissing('hospitals', ['slug' => 'nairobi-medical-centre']);
     }
 
-    public function test_short_admin_password_is_rejected_without_creating_hospital(): void
+    public function test_missing_admin_name_is_rejected_without_creating_hospital(): void
     {
         $superAdmin = $this->superAdmin();
 
         $this->actingAs($superAdmin)
             ->post(route('superadmin.hospitals.store'), $this->hospitalPayload([
-                'admin_password' => 'short',
-                'admin_password_confirmation' => 'short',
+                'admin_name' => '',
             ]))
-            ->assertSessionHasErrors('admin_password');
+            ->assertSessionHasErrors('admin_name');
 
         $this->assertDatabaseMissing('hospitals', ['slug' => 'nairobi-medical-centre']);
     }
 
-    public function test_mismatched_admin_password_confirmation_is_rejected_without_creating_hospital(): void
+    public function test_missing_admin_email_is_rejected_without_creating_hospital(): void
     {
         $superAdmin = $this->superAdmin();
 
         $this->actingAs($superAdmin)
             ->post(route('superadmin.hospitals.store'), $this->hospitalPayload([
-                'admin_password_confirmation' => 'DifferentPass!2026',
+                'admin_email' => '',
             ]))
-            ->assertSessionHasErrors('admin_password');
+            ->assertSessionHasErrors('admin_email');
 
         $this->assertDatabaseMissing('hospitals', ['slug' => 'nairobi-medical-centre']);
     }
@@ -380,8 +429,15 @@ class HospitalCreateWithAdminTest extends TestCase
             'trial_days' => 14,
             'admin_name' => 'Nairobi Admin',
             'admin_email' => 'admin@nairobi-medical.test',
-            'admin_password' => 'SecureStart!2026',
-            'admin_password_confirmation' => 'SecureStart!2026',
         ], $overrides);
+    }
+
+    private function temporaryPasswordFromHandoff(): string
+    {
+        $handoff = session('hospital_handoff');
+        $this->assertIsArray($handoff);
+        $this->assertIsString($handoff['temporary_password'] ?? null);
+
+        return Crypt::decryptString($handoff['temporary_password']);
     }
 }

@@ -9,6 +9,8 @@ use App\Services\HospitalManagementService;
 use App\Services\HospitalSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -85,10 +87,11 @@ class HospitalController extends Controller
             'trial_days' => ['nullable', 'integer', 'min:0', 'max:90'],
             'admin_name' => ['required', 'string', 'max:255'],
             'admin_email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'admin_password' => ['required', 'string', 'min:12', 'confirmed'],
         ]);
 
         $this->removeBlankSecrets($data);
+        $temporaryPassword = Str::random(32);
+        $data['admin_password'] = $temporaryPassword;
         $hospital = $hospitals->createWithAdmin($data);
 
         return redirect()->route('superadmin.hospitals.show', $hospital)
@@ -97,10 +100,17 @@ class HospitalController extends Controller
                 'Hospital created. Patient chat: '.route('tenant.chat.page', ['slug' => $hospital->slug])
                     .'. Admin can log in at '.route('tenant.login', ['hospital' => $hospital->slug])
                     ." with {$data['admin_email']}. Welcome email queued to {$data['admin_email']}.",
-            );
+            )
+            ->with('hospital_handoff', [
+                'hospital_id' => $hospital->id,
+                'admin_email' => $data['admin_email'],
+                'patient_chat_url' => route('tenant.chat.page', ['slug' => $hospital->slug]),
+                'admin_login_url' => route('tenant.login', ['hospital' => $hospital->slug]),
+                'temporary_password' => Crypt::encryptString($temporaryPassword),
+            ]);
     }
 
-    public function show(Hospital $hospital): View
+    public function show(Hospital $hospital): Response
     {
         // Bypass only the request scope; each relationship retains its hospital_id constraint.
         $hospital->loadCount([
@@ -110,7 +120,24 @@ class HospitalController extends Controller
             'escalations' => fn ($query) => $query->withoutGlobalScope('hospital'),
         ]);
 
-        return view('superadmin.hospitals.show', compact('hospital'));
+        $handoff = session()->pull('hospital_handoff');
+        if (
+            ! is_array($handoff)
+            || (int) ($handoff['hospital_id'] ?? 0) !== (int) $hospital->id
+            || ! is_string($handoff['admin_email'] ?? null)
+            || ! is_string($handoff['patient_chat_url'] ?? null)
+            || ! is_string($handoff['admin_login_url'] ?? null)
+            || ! is_string($handoff['temporary_password'] ?? null)
+        ) {
+            $handoff = null;
+        } else {
+            $handoff['temporary_password'] = Crypt::decryptString($handoff['temporary_password']);
+        }
+
+        return response()
+            ->view('superadmin.hospitals.show', compact('hospital', 'handoff'))
+            ->header('Cache-Control', 'private, no-store, no-cache, max-age=0')
+            ->header('Pragma', 'no-cache');
     }
 
     public function edit(Hospital $hospital): View

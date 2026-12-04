@@ -294,6 +294,7 @@ Route::middleware(['auth', 'hospital.admin', 'password.changed'])
         Route::patch('knowledge-services/{knowledgeBase}', [KnowledgeBaseController::class, 'serviceUpdate']);
         Route::delete('knowledge-services/{knowledgeBase}', [KnowledgeBaseController::class, 'serviceDestroy'])->name('knowledge-services.destroy');
         Route::patch('services/{service}/toggle-active', [ServiceController::class, 'toggleActive'])->name('services.toggle-active');
+        Route::post('services/mark-reviewed', [ServiceController::class, 'markReviewed'])->name('services.mark-reviewed');
         Route::resource('services', ServiceController::class)->except(['show']);
         Route::get('knowledge-base', [KnowledgeBaseController::class, 'index'])->name('knowledge-base.index');
         Route::get('knowledge-base/create', [KnowledgeBaseController::class, 'create'])->name('knowledge-base.create');

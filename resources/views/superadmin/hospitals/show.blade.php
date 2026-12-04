@@ -15,6 +15,63 @@
             </div>
             <div class="flex gap-3"><a href="{{ route('superadmin.hospitals.edit', $hospital) }}" class="rounded-xl border border-slate-300 px-4 py-3 font-semibold">Edit</a><form method="POST" action="{{ route('superadmin.hospitals.impersonate', $hospital) }}">@csrf<button class="rounded-xl bg-indigo-700 px-4 py-3 font-semibold text-white">View as hospital</button></form></div>
         </header>
+        @if (is_array($handoff))
+            <section aria-labelledby="hospital-handoff-heading" class="rounded-2xl border border-amber-200 bg-amber-50 p-6">
+                <h2 id="hospital-handoff-heading" class="text-xl font-bold text-amber-950">Handoff Checklist</h2>
+                <p class="mt-2 text-sm leading-6 text-amber-900">Copy these links and credentials and send them to the Facility Admin. Instruct them to log in, change their password, and go to Integration Settings to add their WhatsApp and M-Pesa keys.</p>
+                <dl class="mt-5 grid gap-4 text-sm">
+                    <div class="grid gap-1">
+                        <dt class="font-semibold text-slate-800">Patient Chat URL</dt>
+                        <dd><a id="handoff-patient-chat-url" href="{{ $handoff['patient_chat_url'] }}" class="break-all font-medium text-indigo-800 underline">{{ $handoff['patient_chat_url'] }}</a></dd>
+                    </div>
+                    <div class="grid gap-1">
+                        <dt class="font-semibold text-slate-800">Admin Login URL</dt>
+                        <dd><a id="handoff-admin-login-url" href="{{ $handoff['admin_login_url'] }}" class="break-all font-medium text-indigo-800 underline">{{ $handoff['admin_login_url'] }}</a></dd>
+                    </div>
+                    <div class="grid gap-1">
+                        <dt class="font-semibold text-slate-800">Admin Email</dt>
+                        <dd id="handoff-admin-email" class="break-all text-slate-700">{{ $handoff['admin_email'] }}</dd>
+                    </div>
+                    <div class="grid gap-1">
+                        <dt class="font-semibold text-slate-800">Temporary Password (shown once)</dt>
+                        <dd id="handoff-temporary-password" class="break-all font-mono text-slate-900">{{ $handoff['temporary_password'] }}</dd>
+                    </div>
+                </dl>
+                <div class="mt-5 flex flex-wrap items-center gap-3">
+                    <button id="copy-hospital-handoff" type="button" class="rounded-xl bg-amber-900 px-4 py-3 font-semibold text-white hover:bg-amber-950">Copy All Details</button>
+                    <p id="hospital-handoff-copy-status" role="status" aria-live="polite" class="text-sm text-amber-950"></p>
+                </div>
+            </section>
+            @push('scripts')
+                <script nonce="{{ Vite::cspNonce() }}">
+                    (() => {
+                        const button = document.getElementById('copy-hospital-handoff');
+                        const status = document.getElementById('hospital-handoff-copy-status');
+
+                        button.addEventListener('click', async () => {
+                            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+                                status.textContent = 'Clipboard access is unavailable. Select and copy the details above.';
+                                return;
+                            }
+
+                            const details = [
+                                `Patient Chat URL: ${document.getElementById('handoff-patient-chat-url').href}`,
+                                `Admin Login URL: ${document.getElementById('handoff-admin-login-url').href}`,
+                                `Admin Email: ${document.getElementById('handoff-admin-email').textContent.trim()}`,
+                                `Temporary Password: ${document.getElementById('handoff-temporary-password').textContent.trim()}`,
+                            ].join('\n');
+
+                            try {
+                                await navigator.clipboard.writeText(details);
+                                status.textContent = 'Facility handoff details copied.';
+                            } catch {
+                                status.textContent = 'Copy failed. Select and copy the details above.';
+                            }
+                        });
+                    })();
+                </script>
+            @endpush
+        @endif
         <section aria-label="Facility access links" class="rounded-2xl border border-slate-200 bg-white p-6">
             <h2 class="text-lg font-bold text-slate-900">Facility links</h2>
             <div class="mt-4 flex flex-wrap gap-3">
