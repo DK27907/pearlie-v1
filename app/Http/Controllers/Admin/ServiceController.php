@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreServiceRequest;
 use App\Http\Requests\Admin\UpdateServiceRequest;
+use App\Models\Hospital;
 use App\Models\Service;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class ServiceController extends Controller
@@ -18,7 +20,28 @@ class ServiceController extends Controller
 
         return view('admin.services.index', [
             'services' => $hospital->services()->orderBy('name')->paginate(25),
+            'servicesReviewed' => filled(data_get($hospital->settings, 'facility_admin_onboarding.services_reviewed_at')),
         ]);
+    }
+
+    public function markReviewed(): RedirectResponse
+    {
+        $hospital = hospital();
+        abort_unless($hospital instanceof Hospital, 404);
+
+        DB::transaction(function () use ($hospital): void {
+            $lockedHospital = Hospital::query()->lockForUpdate()->findOrFail($hospital->id);
+            abort_unless($lockedHospital->services()->exists(), 422, 'Add a service before marking the catalog reviewed.');
+
+            $settings = (array) $lockedHospital->settings;
+            $onboarding = (array) data_get($settings, 'facility_admin_onboarding', []);
+            $onboarding['services_reviewed_at'] ??= now()->toIso8601String();
+            $settings['facility_admin_onboarding'] = $onboarding;
+
+            $lockedHospital->forceFill(['settings' => $settings])->save();
+        });
+
+        return redirect()->route('admin.services.index')->with('status', 'Service catalog marked as reviewed.');
     }
 
     public function create(): View

@@ -14,11 +14,7 @@
                 @unless ($hospital->exists)
                     <label class="space-y-1 text-sm font-semibold text-slate-700 sm:col-span-2">Hospital administrator name<input type="text" name="admin_name" value="{{ old('admin_name') }}" required maxlength="255" autocomplete="name" class="w-full rounded-xl border-slate-300 font-normal"></label>
                     <label class="space-y-1 text-sm font-semibold text-slate-700 sm:col-span-2">Hospital administrator email<input type="email" name="admin_email" value="{{ old('admin_email') }}" required autocomplete="email" class="w-full rounded-xl border-slate-300 font-normal"></label>
-                    <div>
-                        <x-password-input name="admin_password" label="Temporary administrator password" required minlength="12" autocomplete="new-password" class="w-full rounded-xl border-slate-300 font-normal" />
-                        <span class="mt-1 block text-xs font-normal text-slate-500">At least 12 characters. The administrator must change it after logging in.</span>
-                    </div>
-                    <x-password-input name="admin_password_confirmation" label="Confirm temporary password" required minlength="12" autocomplete="new-password" class="w-full rounded-xl border-slate-300 font-normal" />
+                    <p class="text-sm text-slate-600 sm:col-span-2">A secure temporary password will be generated and shown once after creation. Copy it for the Facility Admin; they will be required to change it at first login.</p>
                 @endunless
                 <label class="space-y-1 text-sm font-semibold text-slate-700 sm:col-span-2">Address<textarea name="address" rows="2" class="w-full rounded-xl border-slate-300 font-normal">{{ old('address', $hospital->address) }}</textarea></label>
                 @foreach (['emergency_phone' => 'Emergency phone', 'website' => 'Website URL', 'whatsapp_number' => 'WhatsApp number', 'whatsapp_phone_number_id' => 'WhatsApp Business phone number ID', 'mpesa_shortcode' => 'M-Pesa shortcode'] as $field => $label)

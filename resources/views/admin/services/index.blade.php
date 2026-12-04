@@ -17,6 +17,22 @@
             <p role="status" class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">{{ session('status') }}</p>
         @endif
 
+        @if ($servicesReviewed)
+            <p role="status" class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">You marked this service catalog as reviewed. You can update services and prices at any time.</p>
+        @else
+            <section class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <p class="text-sm text-amber-950">Review the service names, prices, and durations below. Mark the catalog reviewed when everything is correct.</p>
+                @if ($services->total() > 0)
+                    <form method="POST" action="{{ route('admin.services.mark-reviewed') }}">
+                        @csrf
+                        <button type="submit" class="rounded-lg bg-amber-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-amber-950">Mark as reviewed</button>
+                    </form>
+                @else
+                    <p class="text-sm font-semibold text-amber-950">Add at least one service before marking the catalog reviewed.</p>
+                @endif
+            </section>
+        @endif
+
         <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
