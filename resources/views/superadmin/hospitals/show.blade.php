@@ -15,6 +15,13 @@
             </div>
             <div class="flex gap-3"><a href="{{ route('superadmin.hospitals.edit', $hospital) }}" class="rounded-xl border border-slate-300 px-4 py-3 font-semibold">Edit</a><form method="POST" action="{{ route('superadmin.hospitals.impersonate', $hospital) }}">@csrf<button class="rounded-xl bg-indigo-700 px-4 py-3 font-semibold text-white">View as hospital</button></form></div>
         </header>
+        <section aria-label="Facility access links" class="rounded-2xl border border-slate-200 bg-white p-6">
+            <h2 class="text-lg font-bold text-slate-900">Facility links</h2>
+            <div class="mt-4 flex flex-wrap gap-3">
+                <a href="{{ route('tenant.chat.page', ['slug' => $hospital->slug]) }}" class="rounded-xl bg-indigo-700 px-4 py-3 font-semibold text-white hover:bg-indigo-800">Patient chat</a>
+                <a href="{{ route('tenant.login', ['hospital' => $hospital->slug]) }}" class="rounded-xl border border-slate-300 px-4 py-3 font-semibold text-slate-800 hover:bg-slate-50">Admin login</a>
+            </div>
+        </section>
         <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">@foreach ([['Users', $hospital->users_count], ['Doctors', $hospital->doctors_count], ['Appointments', $hospital->appointments_count], ['Escalations', $hospital->escalations_count]] as [$label, $count])<article class="rounded-2xl border border-slate-200 bg-white p-5"><p class="text-sm text-slate-500">{{ $label }}</p><p class="mt-2 text-3xl font-bold text-slate-900">{{ number_format($count) }}</p></article>@endforeach</section>
         <section class="rounded-2xl border border-slate-200 bg-white p-6"><h2 class="text-lg font-bold">Subscription</h2><p class="mt-2 capitalize text-slate-700">{{ $hospital->subscription_plan }} · {{ $hospital->subscription_status }}{{ $hospital->trial_ends_at ? ' · expires '.$hospital->trial_ends_at->format('M j, Y') : '' }}</p><p class="mt-4 text-sm text-slate-600">{{ $hospital->address }} {{ $hospital->city ? '· '.$hospital->city : '' }}</p></section>
         <form method="POST" action="{{ route('superadmin.hospitals.invite-admin', $hospital) }}" class="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-6">
