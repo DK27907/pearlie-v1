@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Jobs\ProcessWhatsAppInboundMessage;
+use App\Jobs\SendAppointmentConfirmation;
+use App\Models\AppointmentRequest;
 use App\Models\Hospital;
 use App\Services\BookingChatService;
 use App\Services\Chat\ChatResponse;
@@ -415,6 +417,45 @@ class WhatsAppIntegrationTest extends TestCase
                 && $context['webhook_to_graph_ms'] >= 0
                 && $context['job_total_ms'] >= 0
                 && $context['delivery_succeeded'] === true));
+    }
+
+    public function test_confirmed_booking_uses_one_queued_confirmation_instead_of_a_duplicate_chat_reply(): void
+    {
+        $hospital = Hospital::factory()->create();
+        Queue::fake([SendAppointmentConfirmation::class]);
+        $booking = \Mockery::mock(BookingChatService::class);
+        $booking->shouldReceive('handle')
+            ->once()
+            ->with('254712345678', '1', 'whatsapp')
+            ->andReturnUsing(function () use ($hospital): ChatResponse {
+                $appointment = AppointmentRequest::factory()->for($hospital)->create([
+                    'status' => AppointmentRequest::STATUS_CONFIRMED,
+                    'booking_source' => 'chat',
+                ]);
+
+                return new ChatResponse(
+                    'Your appointment is confirmed.',
+                    'COMPLETED',
+                    (int) $appointment->id,
+                    confirmationNotificationQueued: true,
+                );
+            });
+        $whatsApp = \Mockery::mock(WhatsAppService::class);
+        $whatsApp->shouldNotReceive('sendMessage');
+        $whatsApp->shouldReceive('markAsRead')
+            ->once()
+            ->with('wamid.confirmed-booking', false);
+        $job = new ProcessWhatsAppInboundMessage(
+            (int) $hospital->id,
+            '254712345678',
+            '1',
+            'wamid.confirmed-booking',
+            '1793380000',
+        );
+
+        $job->handle($booking, $whatsApp);
+
+        Queue::assertPushed(SendAppointmentConfirmation::class, 1);
     }
 
     public function test_whatsapp_typing_indicator_is_sent_with_the_read_receipt(): void

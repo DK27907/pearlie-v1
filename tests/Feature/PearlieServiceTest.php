@@ -135,6 +135,67 @@ class PearlieServiceTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    public function test_demo_swahili_prompt_includes_the_linguistic_persona_without_facility_facts(): void
+    {
+        $this->createBookingHospital('demo');
+        Http::preventStrayRequests();
+        Http::fake([
+            config('services.groq.base_url', 'https://api.groq.com/openai/v1').'/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => 'Poa sana! Karibu.']]],
+            ]),
+        ]);
+
+        app(PearlieServiceV2::class)->processMessageWithPatientPhone(
+            'Niaje, naomba msaada.',
+            'demo-swahili-persona',
+            'whatsapp',
+            null,
+            'sw',
+        );
+
+        Http::assertSent(fn ($request): bool => str_contains(
+            $request['messages'][0]['content'],
+            'Demo Hospital Swahili/Sheng linguistic examples (style only; not a source of medical or facility facts).',
+        ) && str_contains($request['messages'][0]['content'], 'Niaje? Poa sana!')
+            && ! str_contains($request['messages'][0]['content'], 'KES')
+            && ! str_contains($request['messages'][0]['content'], 'Outpatient'));
+    }
+
+    public function test_demo_swahili_persona_is_not_injected_for_english_or_other_hospitals(): void
+    {
+        $this->createBookingHospital('demo');
+        Http::preventStrayRequests();
+        Http::fake([
+            config('services.groq.base_url', 'https://api.groq.com/openai/v1').'/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => 'I can help with that.']]],
+            ]),
+        ]);
+        $assistant = app(PearlieServiceV2::class);
+
+        $assistant->processMessageWithPatientPhone(
+            'Can you help me?',
+            'demo-english-persona',
+            'whatsapp',
+            null,
+            'en',
+        );
+
+        $this->createBookingHospital('other-swahili-persona');
+        $assistant->processMessageWithPatientPhone(
+            'Niaje, naomba msaada.',
+            'other-swahili-persona',
+            'whatsapp',
+            null,
+            'sw',
+        );
+
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request): bool => $request['messages'][count($request['messages']) - 1]['content'] === 'Can you help me?'
+            && ! str_contains($request['messages'][0]['content'], 'Demo Hospital Swahili/Sheng linguistic examples'));
+        Http::assertSent(fn ($request): bool => $request['messages'][count($request['messages']) - 1]['content'] === 'Niaje, naomba msaada.'
+            && ! str_contains($request['messages'][0]['content'], 'Demo Hospital Swahili/Sheng linguistic examples'));
+    }
+
     public function test_named_doctor_selection_is_kept_when_the_patient_replies_with_a_time(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-09-28 08:00'));

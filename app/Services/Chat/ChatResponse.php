@@ -17,6 +17,7 @@ class ChatResponse
         public readonly ?string $source = null,
         public readonly array $quickReplies = [],
         public readonly ?string $interactiveType = null,
+        public readonly bool $confirmationNotificationQueued = false,
     ) {}
 
     /**
