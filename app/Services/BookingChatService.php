@@ -2229,6 +2229,7 @@ class BookingChatService
                 $this->appointmentConfirmationMessage($appointment, $hospital, $state['language']),
                 $state,
                 $appointment->id,
+                confirmationNotificationQueued: true,
             );
         }
 
@@ -2260,6 +2261,7 @@ class BookingChatService
                     ),
                 $state,
                 $appointment->id,
+                confirmationNotificationQueued: true,
             );
         }
 
@@ -3943,6 +3945,7 @@ class BookingChatService
         ?Closure $beforePersist = null,
         ?array $quickReplies = null,
         ?string $interactiveType = null,
+        bool $confirmationNotificationQueued = false,
     ): ChatResponse {
         $state['language'] = in_array($state['language'] ?? null, [
             self::LANGUAGE_ENGLISH,
@@ -3977,6 +3980,7 @@ class BookingChatService
             $source,
             $quickReplies ?? ($source === null ? $this->quickRepliesForState($state, $hospital) : []),
             $interactiveType,
+            $confirmationNotificationQueued,
         );
     }
 

@@ -2830,6 +2830,7 @@ class BookingChatServiceTest extends TestCase
 
         $this->assertSame('CONFIRMING', $summary->state);
         $this->assertSame('COMPLETED', $response->state);
+        $this->assertTrue($response->confirmationNotificationQueued);
         $this->assertStringContainsString('Your appointment is confirmed.', $response->message);
         $this->assertStringNotContainsString('Please confirm:', $response->message);
         $this->assertDatabaseHas('appointment_requests', [

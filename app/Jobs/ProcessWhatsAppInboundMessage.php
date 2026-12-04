@@ -70,38 +70,40 @@ class ProcessWhatsAppInboundMessage implements ShouldBeUnique, ShouldQueue
             $response = $booking->handle($this->from, $this->message, 'whatsapp');
             $chatCompletedAt = microtime(true);
 
-            $graphStartedAt = microtime(true);
-            try {
-                $delivery = match (true) {
-                    $response->quickReplies === [] => $whatsApp->sendMessage($this->from, $response->message),
-                    $response->interactiveType === 'buttons' => $whatsApp->sendInteractiveButtons(
-                        $this->from,
-                        $response->message,
-                        $response->quickReplies,
-                    ),
-                    default => $whatsApp->sendInteractiveList(
-                        $this->from,
-                        $response->message,
-                        $response->quickReplies,
-                    ),
-                };
-                $deliverySucceeded = (bool) ($delivery['success'] ?? false);
+            if (! $response->confirmationNotificationQueued) {
+                $graphStartedAt = microtime(true);
+                try {
+                    $delivery = match (true) {
+                        $response->quickReplies === [] => $whatsApp->sendMessage($this->from, $response->message),
+                        $response->interactiveType === 'buttons' => $whatsApp->sendInteractiveButtons(
+                            $this->from,
+                            $response->message,
+                            $response->quickReplies,
+                        ),
+                        default => $whatsApp->sendInteractiveList(
+                            $this->from,
+                            $response->message,
+                            $response->quickReplies,
+                        ),
+                    };
+                    $deliverySucceeded = (bool) ($delivery['success'] ?? false);
 
-                if (! $delivery['success']) {
-                    Log::warning('WhatsApp chat response was not accepted for delivery.', [
+                    if (! $delivery['success']) {
+                        Log::warning('WhatsApp chat response was not accepted for delivery.', [
+                            'hospital_id' => $this->hospitalId,
+                            'provider_message_id' => $this->providerMessageId,
+                        ]);
+                    }
+                } catch (Throwable $exception) {
+                    $deliverySucceeded = false;
+                    Log::error('Unable to send a WhatsApp chat response.', [
                         'hospital_id' => $this->hospitalId,
                         'provider_message_id' => $this->providerMessageId,
+                        'exception_class' => $exception::class,
                     ]);
+                } finally {
+                    $graphCompletedAt = microtime(true);
                 }
-            } catch (Throwable $exception) {
-                $deliverySucceeded = false;
-                Log::error('Unable to send a WhatsApp chat response.', [
-                    'hospital_id' => $this->hospitalId,
-                    'provider_message_id' => $this->providerMessageId,
-                    'exception_class' => $exception::class,
-                ]);
-            } finally {
-                $graphCompletedAt = microtime(true);
             }
 
             if ($this->providerMessageId !== null) {
