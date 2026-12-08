@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class DoctorSetupTest extends TestCase
@@ -44,17 +45,18 @@ class DoctorSetupTest extends TestCase
 
         auth()->logout();
 
-        $setupParameters = [
-            'token' => $mail->token,
-            'hospital' => $hospital->slug,
-        ];
+        $setupUrl = $mail->content()->with['setupUrl'];
+        $setupPath = parse_url($setupUrl, PHP_URL_PATH).'?'.parse_url($setupUrl, PHP_URL_QUERY);
 
-        $this->get(route('doctor.setup', $setupParameters))
+        $this->get(route('doctor.setup', ['token' => $mail->token, 'hospital' => $hospital->slug]))
+            ->assertForbidden();
+
+        $this->get($setupPath)
             ->assertOk()
             ->assertSee('Set up your doctor account')
-            ->assertSee(route('doctor.setup.store', $setupParameters));
+            ->assertSee($setupUrl);
 
-        $this->post(route('doctor.setup.store', $setupParameters), [
+        $this->post($setupPath, [
             'password' => 'StrongDoctorPass123',
             'password_confirmation' => 'StrongDoctorPass123',
         ])->assertRedirect(route('doctor.dashboard'))
@@ -63,27 +65,54 @@ class DoctorSetupTest extends TestCase
         $doctor = User::query()->where('email', 'ada@example.test')->firstOrFail();
         $this->assertAuthenticatedAs($doctor);
         $this->assertTrue(Hash::check('StrongDoctorPass123', $doctor->password));
+        $this->assertNotNull($doctor->doctor_activated_at);
         $this->assertNotNull(DoctorInvite::query()->firstOrFail()->used_at);
 
         auth()->logout();
-        $this->get(route('doctor.setup', $mail->token))->assertNotFound();
+        $this->get($setupPath)->assertNotFound();
     }
 
     public function test_expired_doctor_invite_token_is_rejected(): void
     {
-        $doctor = User::factory()->create(['is_doctor' => true]);
+        $hospital = Hospital::factory()->create();
+        $doctor = User::factory()->for($hospital)->create(['is_doctor' => true]);
         $rawToken = 'expired-doctor-invite-token';
         DoctorInvite::factory()->for($doctor, 'doctor')->create([
             'token' => hash('sha256', $rawToken),
             'expires_at' => now()->subSecond(),
         ]);
+        $signedUrl = URL::temporarySignedRoute(
+            'doctor.setup',
+            now()->addHour(),
+            ['token' => $rawToken, 'hospital' => $hospital->slug],
+        );
 
-        $this->get(route('doctor.setup', $rawToken))->assertNotFound();
+        $signedPath = parse_url($signedUrl, PHP_URL_PATH).'?'.parse_url($signedUrl, PHP_URL_QUERY);
+        $this->get($signedPath)->assertNotFound();
 
-        $this->post(route('doctor.setup.store', $rawToken), [
+        $this->post($signedPath, [
             'password' => 'StrongDoctorPass123',
             'password_confirmation' => 'StrongDoctorPass123',
         ])->assertNotFound();
+        $this->assertGuest();
+    }
+
+    public function test_unactivated_doctor_cannot_log_in(): void
+    {
+        $hospital = Hospital::factory()->create([
+            'subscription_status' => 'active',
+        ]);
+        $doctor = User::factory()->for($hospital)->create([
+            'is_doctor' => true,
+            'role' => 'doctor',
+            'doctor_activated_at' => null,
+        ]);
+
+        $this->post(route('tenant.login', ['hospital' => $hospital->slug]), [
+            'email' => $doctor->email,
+            'password' => 'password',
+        ])->assertSessionHasErrors('email');
+
         $this->assertGuest();
     }
 

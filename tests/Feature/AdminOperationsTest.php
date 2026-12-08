@@ -361,7 +361,7 @@ class AdminOperationsTest extends TestCase
             'auth_token' => $secret,
         ]);
         $settings->setCredential('email', [
-            'resend_api_key' => $secret,
+            'resend_api_key' => 're_'.str_repeat('S', 60),
             'smtp_password' => $secret,
         ]);
 

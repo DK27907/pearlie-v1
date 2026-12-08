@@ -51,6 +51,7 @@ class LoginRequest extends FormRequest
         $provider = Auth::guard()->getProvider();
         $authenticated = $user !== null
             && $provider->validateCredentials($user, $credentials)
+            && (! $user->isDoctor() || $user->doctor_activated_at !== null)
             && (! $this->is('login') || $user->isSuperAdmin());
 
         if ($authenticated) {

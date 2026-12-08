@@ -72,6 +72,9 @@ class DoctorManagementService
                     'is_active' => true,
                     'must_change_password' => $temporaryPassword !== null,
                 ]);
+                if ($temporaryPassword !== null) {
+                    $doctor->forceFill(['doctor_activated_at' => now()])->save();
+                }
                 $doctor->syncRolesFromFlags();
 
                 if ($temporaryPassword !== null) {
@@ -115,6 +118,7 @@ class DoctorManagementService
         if (filled($password)) {
             $doctor->forceFill([
                 'password' => $password,
+                'doctor_activated_at' => now(),
                 'must_change_password' => false,
                 'remember_token' => null,
             ]);
@@ -129,6 +133,7 @@ class DoctorManagementService
         $temporaryPassword = Str::random(12);
         $doctor->forceFill([
             'password' => $temporaryPassword,
+            'doctor_activated_at' => now(),
             'must_change_password' => true,
         ])->save();
 
@@ -202,7 +207,10 @@ class DoctorManagementService
                 throw new NotFoundHttpException;
             }
 
-            $doctor->forceFill(['password' => Hash::make($password)])->save();
+            $doctor->forceFill([
+                'password' => Hash::make($password),
+                'doctor_activated_at' => now(),
+            ])->save();
             $invite->forceFill(['used_at' => now()])->save();
 
             $doctor->doctorInvites()
@@ -221,7 +229,13 @@ class DoctorManagementService
     private function sendInvite(User $doctor, string $token, Carbon $expiresAt): bool
     {
         try {
-            $this->mail->send($doctor->email, new DoctorInviteMail($doctor, $token, $expiresAt));
+            $this->mail->runForHospital(
+                (int) $doctor->hospital_id,
+                fn (): mixed => $this->mail->send(
+                    $doctor->email,
+                    new DoctorInviteMail($doctor, $token, $expiresAt),
+                ),
+            );
 
             return true;
         } catch (Throwable $exception) {

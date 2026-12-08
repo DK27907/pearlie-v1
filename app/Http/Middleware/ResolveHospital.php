@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Models\AppointmentRequest;
 use App\Models\DoctorInvite;
 use App\Models\Hospital;
+use App\Models\Invoice;
 use App\Models\MpesaPayment;
 use App\Models\Receipt;
 use App\Models\User;
@@ -110,7 +111,7 @@ class ResolveHospital
 
         abort_unless($hospital, 404, 'No hospital is configured.');
         if (
-            ! $this->isSignedReceiptRoute($request)
+            ! $this->isSignedResourceRoute($request)
             &&
             ! $this->isPaymentCallback($request)
             && (! $hospital->is_active || $hospital->subscription_status === 'suspended')
@@ -245,9 +246,13 @@ class ResolveHospital
             );
     }
 
-    private function isSignedReceiptRoute(Request $request): bool
+    private function isSignedResourceRoute(Request $request): bool
     {
-        return $request->routeIs('receipts.download', 'receipts.print');
+        return $request->routeIs(
+            'receipts.download',
+            'receipts.print',
+            'billing.invoices.payment',
+        );
     }
 
     private function hospitalForCapabilityRoute(Request $request): ?Hospital
@@ -270,7 +275,22 @@ class ResolveHospital
                 : Hospital::withoutGlobalScopes()->find($hospitalId);
         }
 
-        if ($this->isSignedReceiptRoute($request)) {
+        if ($this->isSignedResourceRoute($request)) {
+            if ($request->routeIs('billing.invoices.payment')) {
+                $invoiceId = $request->route('invoice');
+                if (! is_string($invoiceId) && ! is_int($invoiceId)) {
+                    return null;
+                }
+
+                $hospitalId = Invoice::withoutGlobalScope('hospital')
+                    ->whereKey($invoiceId)
+                    ->value('hospital_id');
+
+                return $hospitalId === null
+                    ? null
+                    : Hospital::withoutGlobalScopes()->find($hospitalId);
+            }
+
             $receiptId = $request->route('receipt');
             if (! is_string($receiptId) && ! is_int($receiptId)) {
                 return null;

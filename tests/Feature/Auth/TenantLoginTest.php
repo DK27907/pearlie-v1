@@ -27,6 +27,7 @@ class TenantLoginTest extends TestCase
             'is_doctor' => true,
             'is_admin' => false,
             'is_super_admin' => false,
+            'doctor_activated_at' => now(),
             'must_change_password' => false,
         ]);
         $doctor->syncRolesFromFlags();
@@ -64,6 +65,7 @@ class TenantLoginTest extends TestCase
             'is_doctor' => true,
             'is_admin' => false,
             'is_super_admin' => false,
+            'doctor_activated_at' => now(),
             'must_change_password' => false,
         ]);
         $doctor->syncRolesFromFlags();

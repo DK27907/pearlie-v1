@@ -7,6 +7,7 @@ use App\Http\Requests\Auth\StoreDoctorPasswordRequest;
 use App\Services\DoctorManagementService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\URL;
 use Illuminate\View\View;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
@@ -19,9 +20,19 @@ class DoctorSetupController extends Controller
 
     public function show(string $token): View
     {
+        $invite = $this->doctorManagement->findValidInvite($token);
+
         return view('auth.doctor-setup', [
-            'invite' => $this->doctorManagement->findValidInvite($token),
+            'invite' => $invite,
             'token' => $token,
+            'setupUrl' => URL::temporarySignedRoute(
+                'doctor.setup',
+                $invite->expires_at,
+                [
+                    'token' => $token,
+                    'hospital' => $invite->doctor->hospital?->slug,
+                ],
+            ),
         ]);
     }
 

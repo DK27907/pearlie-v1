@@ -119,6 +119,7 @@ class HospitalController extends Controller
             'appointments' => fn ($query) => $query->withoutGlobalScope('hospital'),
             'escalations' => fn ($query) => $query->withoutGlobalScope('hospital'),
         ]);
+        $invoices = $hospital->invoices()->latest('created_at')->get();
 
         $handoff = session()->pull('hospital_handoff');
         if (
@@ -135,7 +136,7 @@ class HospitalController extends Controller
         }
 
         return response()
-            ->view('superadmin.hospitals.show', compact('hospital', 'handoff'))
+            ->view('superadmin.hospitals.show', compact('hospital', 'handoff', 'invoices'))
             ->header('Cache-Control', 'private, no-store, no-cache, max-age=0')
             ->header('Pragma', 'no-cache');
     }
@@ -185,6 +186,7 @@ class HospitalController extends Controller
             'subscription_plan' => ['required', Rule::in(['starter', 'professional', 'enterprise'])],
             'subscription_status' => ['required', Rule::in(['active', 'trial', 'suspended'])],
             'trial_ends_at' => ['nullable', 'date'],
+            'subscription_renews_at' => ['nullable', 'date'],
             'is_active' => ['required', 'boolean'],
         ]);
 

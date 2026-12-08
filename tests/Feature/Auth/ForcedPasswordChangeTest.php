@@ -48,6 +48,7 @@ class ForcedPasswordChangeTest extends TestCase
             'password' => Hash::make('CurrentPass!2026'),
             'is_doctor' => true,
             'role' => 'doctor',
+            'doctor_activated_at' => now(),
             'must_change_password' => true,
         ]);
 

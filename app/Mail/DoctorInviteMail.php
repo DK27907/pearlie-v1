@@ -9,6 +9,7 @@ use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\URL;
 
 class DoctorInviteMail extends Mailable
 {
@@ -32,10 +33,14 @@ class DoctorInviteMail extends Mailable
         return new Content(
             view: 'emails.doctor-invite',
             with: [
-                'setupUrl' => route('doctor.setup', [
-                    'token' => $this->token,
-                    'hospital' => $this->doctor->hospital?->slug,
-                ]),
+                'setupUrl' => URL::temporarySignedRoute(
+                    'doctor.setup',
+                    $this->expiresAt,
+                    [
+                        'token' => $this->token,
+                        'hospital' => $this->doctor->hospital?->slug,
+                    ],
+                ),
             ],
         );
     }

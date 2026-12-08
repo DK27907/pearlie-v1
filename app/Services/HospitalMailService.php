@@ -149,7 +149,9 @@ class HospitalMailService
                 'mail.mailers.smtp.scheme' => ($credentials['smtp_encryption'] ?? null) === 'none'
                     ? null
                     : ($credentials['smtp_encryption'] ?? config('mail.mailers.smtp.scheme')),
-                'services.resend.key' => $credentials['resend_api_key'] ?? config('services.resend.key'),
+                'services.resend.key' => filled($credentials['resend_api_key'] ?? null)
+                    ? $credentials['resend_api_key']
+                    : config('services.resend.key'),
             ]);
         }
 

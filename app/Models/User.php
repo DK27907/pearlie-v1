@@ -54,6 +54,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_admin' => 'boolean',
             'is_doctor' => 'boolean',
+            'doctor_activated_at' => 'datetime',
             'is_super_admin' => 'boolean',
             'is_active' => 'boolean',
             'must_change_password' => 'boolean',

@@ -148,6 +148,7 @@ class DoctorManagementTest extends TestCase
         $doctor = User::factory()->create([
             'is_doctor' => true,
             'role' => 'doctor',
+            'doctor_activated_at' => now(),
             'must_change_password' => false,
         ]);
 

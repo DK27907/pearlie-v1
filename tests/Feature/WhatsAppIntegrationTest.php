@@ -197,6 +197,41 @@ class WhatsAppIntegrationTest extends TestCase
             && $job->providerMessageId === 'wamid.interactive-42');
     }
 
+    public function test_whatsapp_webhook_preserves_rebooking_selection_id_for_state_transition(): void
+    {
+        $this->createWhatsAppWebhookHospital('123456789012346', 'webhook-secret-value');
+        Queue::fake();
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'changes' => [[
+                    'value' => [
+                        'metadata' => ['phone_number_id' => '123456789012346'],
+                        'messages' => [[
+                            'id' => 'wamid.rebook-yes',
+                            'from' => '254712345678',
+                            'type' => 'interactive',
+                            'interactive' => [
+                                'type' => 'list_reply',
+                                'list_reply' => ['id' => 'rebook_yes', 'title' => 'Yes, rebook'],
+                            ],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+        $body = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $body, 'webhook-secret-value');
+
+        $this->call('POST', '/api/whatsapp/webhook', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => $signature,
+        ], $body)->assertOk();
+
+        Queue::assertPushed(ProcessWhatsAppInboundMessage::class, fn (ProcessWhatsAppInboundMessage $job): bool => $job->message === 'rebook_yes'
+            && $job->providerMessageId === 'wamid.rebook-yes');
+    }
+
     public function test_whatsapp_webhook_queues_button_and_template_replies_for_chat_processing(): void
     {
         $this->createWhatsAppWebhookHospital('123456789012346', 'webhook-secret-value');
