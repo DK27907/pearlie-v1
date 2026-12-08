@@ -193,6 +193,15 @@ class IntegrationCredentialValidator
             }
         }
 
+        if ($provider === 'email'
+            && array_key_exists('resend_api_key', $credentials)
+            && $credentials['resend_api_key'] !== null
+            && (! is_string($credentials['resend_api_key'])
+                || ! str_starts_with($credentials['resend_api_key'], 're_'))
+        ) {
+            $errors['resend_api_key'] = 'Resend API keys must start with re_.';
+        }
+
         return $errors;
     }
 

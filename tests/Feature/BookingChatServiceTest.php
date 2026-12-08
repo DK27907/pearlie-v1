@@ -1553,6 +1553,40 @@ class BookingChatServiceTest extends TestCase
         $this->assertDatabaseHas('patients', ['name' => 'Jane Doe']);
     }
 
+    public function test_expired_whatsapp_rebooking_selection_advances_to_doctor_and_date_steps(): void
+    {
+        [$hospital, $services, $doctors] = $this->createContext(
+            doctorNames: ['Dr. Amina Njeri', 'Dr. Peter Mwangi'],
+        );
+        $chat = app(BookingChatService::class);
+        $phone = '254712345678';
+        $sessionId = 'whatsapp:'.$phone;
+
+        $chat->handle($phone, 'Hello', 'whatsapp');
+        AppointmentRequest::factory()->for($hospital)->create([
+            'session_id' => $sessionId,
+            'service_id' => $services[0]->id,
+            'name' => 'Jane Doe',
+            'preferred_date' => today()->subMonth(),
+            'status' => AppointmentRequest::STATUS_COMPLETED,
+        ]);
+        $rebookingPrompt = $chat->handle($phone, 'Hello', 'whatsapp');
+        $this->assertStringContainsString('Would you like to rebook Dental Cleaning?', $rebookingPrompt->message);
+
+        $this->travel(2)->minutes();
+        $doctorPrompt = $chat->handle($phone, 'rebook_yes', 'whatsapp');
+
+        $this->assertSame('COLLECTING', $doctorPrompt->state);
+        $this->assertStringContainsString('Which doctor would you prefer?', $doctorPrompt->message);
+        $this->assertSame($services[0]->id, $doctorPrompt->collectedFields['service_id']);
+
+        $datePrompt = $chat->handle($phone, 'doctor_'.$doctors[1]->id, 'whatsapp');
+
+        $this->assertSame('COLLECTING', $datePrompt->state);
+        $this->assertSame($doctors[1]->id, $datePrompt->collectedFields['doctor_id']);
+        $this->assertStringContainsString('What date', $datePrompt->message);
+    }
+
     public function test_unknown_insurance_is_escalated_without_claiming_coverage(): void
     {
         $this->createContext();

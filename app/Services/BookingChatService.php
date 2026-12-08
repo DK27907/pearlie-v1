@@ -284,7 +284,11 @@ class BookingChatService
             ? $this->validatedState($latestConversation->chat_state, $channelId, $channel)
             : $this->emptyState();
 
-        $sessionExpired = $this->conversationHasExpired($latestConversation);
+        $message = $this->normalizeInteractiveSelection($message, $previousState);
+        $isRebookingReply = $previousState['state'] === self::STATE_IDLE
+            && filled($previousState['offered_service_id'] ?? null)
+            && in_array($message, ['yes', 'no'], true);
+        $sessionExpired = ! $isRebookingReply && $this->conversationHasExpired($latestConversation);
         $state = $sessionExpired
             ? $this->emptyState(
                 language: $previousState['language'],
@@ -4001,6 +4005,34 @@ class BookingChatService
                 'value' => 'no',
             ],
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $state
+     */
+    private function normalizeInteractiveSelection(string $message, array $state): string
+    {
+        if ($state['state'] === self::STATE_IDLE
+            && filled($state['offered_service_id'] ?? null)
+        ) {
+            if (preg_match('/\Arebook[_-](yes|no)\z/i', $message, $matches) === 1) {
+                return mb_strtolower($matches[1]);
+            }
+
+            if (in_array($message, ['1', '2'], true)) {
+                return $message === '1' ? 'yes' : 'no';
+            }
+        }
+
+        if ($state['state'] === self::STATE_COLLECTING
+            && filled($state['service_id'] ?? null)
+            && ! filled($state['doctor_id'] ?? null)
+            && preg_match('/\Adoctor_(\d{1,10})\z/i', $message, $matches) === 1
+        ) {
+            return '__doctor:'.$matches[1].'__';
+        }
+
+        return $message;
     }
 
     /**

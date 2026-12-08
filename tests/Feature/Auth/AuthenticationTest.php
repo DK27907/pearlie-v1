@@ -96,7 +96,7 @@ class AuthenticationTest extends TestCase
     {
         $hospital = Hospital::query()->where('slug', 'pearl')->firstOrFail();
         $attributes = match ($role) {
-            'doctor' => ['role' => 'doctor', 'is_doctor' => true],
+            'doctor' => ['role' => 'doctor', 'is_doctor' => true, 'doctor_activated_at' => now()],
             'hospital_admin' => ['role' => 'hospital_admin', 'is_admin' => true],
             'super_admin' => ['role' => 'super_admin', 'is_super_admin' => true],
             default => ['role' => 'patient'],
@@ -256,6 +256,7 @@ class AuthenticationTest extends TestCase
             'hospital_id' => $hospital->id,
             'is_doctor' => true,
             'role' => 'doctor',
+            'doctor_activated_at' => now(),
         ]);
 
         $this->post("/h/{$hospital->slug}/login", [

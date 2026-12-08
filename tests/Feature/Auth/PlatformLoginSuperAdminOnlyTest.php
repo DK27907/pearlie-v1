@@ -55,6 +55,7 @@ class PlatformLoginSuperAdminOnlyTest extends TestCase
             'email' => 'doctor@example.test',
             'is_doctor' => true,
             'role' => 'doctor',
+            'doctor_activated_at' => now(),
         ]);
 
         $response = $this->post('/login', [
@@ -93,6 +94,7 @@ class PlatformLoginSuperAdminOnlyTest extends TestCase
             'hospital_id' => $hospital->id,
             'is_doctor' => true,
             'role' => 'doctor',
+            'doctor_activated_at' => now(),
             'must_change_password' => false,
         ]);
 

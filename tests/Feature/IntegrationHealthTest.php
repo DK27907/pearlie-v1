@@ -42,7 +42,7 @@ class IntegrationHealthTest extends TestCase
         ]);
         $settings->setCredential(HospitalIntegrationCredential::PROVIDER_EMAIL, [
             'mailer' => 'resend',
-            'resend_api_key' => 'resend-key-value-123456',
+            'resend_api_key' => 're_resend-key-value-123456',
         ]);
 
         config([

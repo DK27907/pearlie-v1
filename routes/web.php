@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\AnnouncementController;
 use App\Http\Controllers\Admin\AppointmentLifecycleController as AdminAppointmentLifecycleController;
+use App\Http\Controllers\Admin\BillingController;
 use App\Http\Controllers\Admin\DoctorController;
 use App\Http\Controllers\Admin\ReceiptSettingsController;
 use App\Http\Controllers\Admin\ServiceController;
@@ -18,6 +19,7 @@ use App\Http\Controllers\Doctor\EscalationController as DoctorEscalationControll
 use App\Http\Controllers\HospitalInvitationController;
 use App\Http\Controllers\HospitalOnboardingController;
 use App\Http\Controllers\IntakeFormController;
+use App\Http\Controllers\InvoicePaymentController;
 use App\Http\Controllers\MarketingDemoController;
 use App\Http\Controllers\MarketingHomeController;
 use App\Http\Controllers\Patient\AppointmentCancelController;
@@ -29,6 +31,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\SuperAdmin\DashboardController as SuperAdminDashboardController;
 use App\Http\Controllers\SuperAdmin\HospitalController as SuperAdminHospitalController;
+use App\Http\Controllers\SuperAdmin\InvoiceController as SuperAdminInvoiceController;
 use App\Http\Controllers\SuperAdmin\UserController as SuperAdminUserController;
 use App\Http\Controllers\TenantHomeController;
 use App\Http\Middleware\ResolveHospital;
@@ -93,6 +96,11 @@ Route::get('/receipts/{receipt}/print', [ReceiptController::class, 'print'])
     ->middleware('signed')
     ->name('receipts.print');
 
+Route::get('/billing/invoices/{invoice}/payment', [InvoicePaymentController::class, 'show'])
+    ->whereNumber('invoice')
+    ->middleware('signed')
+    ->name('billing.invoices.payment');
+
 Route::get('/p/{appointment}', [PatientPortalController::class, 'show'])
     ->whereNumber('appointment')
     ->middleware('signed')
@@ -137,9 +145,10 @@ Route::post('/intake/{token}', [IntakeFormController::class, 'submit'])
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/doctor/setup/{token}', [DoctorSetupController::class, 'show'])
+        ->middleware('signed')
         ->name('doctor.setup');
     Route::post('/doctor/setup/{token}', [DoctorSetupController::class, 'store'])
-        ->middleware('throttle:6,1')
+        ->middleware(['signed', 'throttle:6,1'])
         ->name('doctor.setup.store');
 });
 
@@ -213,6 +222,11 @@ Route::middleware(['auth', 'superadmin', 'password.changed'])
         Route::get('/', fn () => redirect()->route('superadmin.dashboard'))->name('home');
         Route::get('/dashboard', [SuperAdminDashboardController::class, 'index'])->name('dashboard');
         Route::resource('hospitals', SuperAdminHospitalController::class);
+        Route::post('hospitals/{hospital}/invoices', [SuperAdminInvoiceController::class, 'store'])
+            ->name('hospitals.invoices.store');
+        Route::patch('invoices/{invoice}/status', [SuperAdminInvoiceController::class, 'updateStatus'])
+            ->whereNumber('invoice')
+            ->name('invoices.status.update');
         Route::get('/users', [SuperAdminUserController::class, 'index'])->name('users.index');
         Route::get('/users/{user}/edit', [SuperAdminUserController::class, 'edit'])->whereNumber('user')->name('users.edit');
         Route::put('/users/{user}', [SuperAdminUserController::class, 'update'])->whereNumber('user')->name('users.update');
@@ -269,6 +283,10 @@ Route::middleware(['auth', 'hospital.admin', 'password.changed'])
     ->name('admin.')
     ->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+        Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
+        Route::get('/billing/invoices/{invoice}/print', [BillingController::class, 'print'])
+            ->whereNumber('invoice')
+            ->name('billing.invoices.print');
         Route::get('/integrations', [IntegrationController::class, 'index'])->name('integrations.index');
         Route::post('/integrations/tokens', [IntegrationController::class, 'storeToken'])->name('integrations.tokens.store');
         Route::delete('/integrations/tokens/{tokenId}', [IntegrationController::class, 'destroyToken'])

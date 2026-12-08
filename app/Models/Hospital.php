@@ -82,6 +82,7 @@ class Hospital extends Model
         'subscription_plan',
         'subscription_status',
         'trial_ends_at',
+        'subscription_renews_at',
         'is_active',
         'settings',
         'receipt_letterhead_path',
@@ -123,6 +124,7 @@ class Hospital extends Model
             'supported_languages' => 'array',
             'settings' => 'array',
             'trial_ends_at' => 'datetime',
+            'subscription_renews_at' => 'datetime',
             'is_active' => 'boolean',
             'receipt_show_kra_pin' => 'boolean',
             'etims_enabled' => 'boolean',
@@ -183,6 +185,11 @@ class Hospital extends Model
     public function receipts(): HasMany
     {
         return $this->hasMany(Receipt::class);
+    }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class)->withoutGlobalScope('hospital');
     }
 
     public function announcements(): HasMany

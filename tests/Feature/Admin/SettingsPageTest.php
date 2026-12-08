@@ -442,13 +442,28 @@ class SettingsPageTest extends TestCase
             'mailer' => 'resend',
             'from_address' => 'appointments@example.test',
             'from_name' => 'Pearl Hospital',
-            'resend_api_key' => 'test-resend-api-key',
+            'resend_api_key' => 're_test-resend-api-key-123456',
         ];
 
         $this->actingAs($admin)->put(route('admin.integration-settings.email.update'), $credentials)
             ->assertRedirect(route('admin.integration-settings.edit', ['tab' => 'email']));
 
         $this->assertSame($credentials, app(HospitalSettings::class)->for($hospital)->credential('email'));
+    }
+
+    public function test_email_settings_reject_a_resend_key_without_the_required_prefix(): void
+    {
+        $hospital = Hospital::factory()->create();
+        $admin = $this->createAdmin($hospital);
+
+        $this->actingAs($admin)->put(route('admin.integration-settings.email.update'), [
+            'mailer' => 'resend',
+            'from_address' => 'billing@example.test',
+            'from_name' => 'Hospital Billing',
+            'resend_api_key' => 'not-a-resend-key-123456',
+        ])->assertSessionHasErrors('resend_api_key');
+
+        $this->assertNull(app(HospitalSettings::class)->for($hospital)->credential('email'));
     }
 
     public function test_admin_can_save_an_encrypted_groq_key_for_their_hospital(): void

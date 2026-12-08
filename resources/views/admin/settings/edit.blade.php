@@ -249,7 +249,7 @@
                                 @if ($secret)
                                     <div>
                                         <x-password-input :name="$field" :label="$label" autocomplete="new-password" :class="$inputClass" />
-                                        <span class="mt-1 block text-xs font-normal text-slate-500">Leave blank to keep existing.</span>
+                                        <span class="mt-1 block text-xs font-normal text-slate-500">Resend API keys start with re_. Leave blank to keep the current key; the application key is used when no hospital key is saved.</span>
                                     </div>
                                 @else
                                     <label class="block text-sm font-semibold text-slate-700">{{ $label }}

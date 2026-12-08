@@ -310,6 +310,42 @@ class PerHospitalIntegrationCredentialsTest extends TestCase
             && $mailable->from[0]['name'] === 'Global Mail');
     }
 
+    public function test_resend_uses_hospital_key_and_sender_configuration(): void
+    {
+        $hospital = Hospital::factory()->create();
+        $tenantKey = 're_'.str_repeat('t', 32);
+        app(HospitalSettings::class)->for($hospital)->setCredential('email', [
+            'mailer' => 'resend',
+            'resend_api_key' => $tenantKey,
+            'from_address' => 'billing@hospital-a.test',
+            'from_name' => 'Hospital A Billing',
+        ]);
+        config(['services.resend.key' => 're_global-key-123456789']);
+
+        app(HospitalMailService::class)->runForHospital((int) $hospital->id, function () use ($tenantKey): void {
+            $this->assertSame($tenantKey, config('services.resend.key'));
+            $this->assertSame('billing@hospital-a.test', config('mail.from.address'));
+            $this->assertSame('Hospital A Billing', config('mail.from.name'));
+        });
+
+        $this->assertSame('re_global-key-123456789', config('services.resend.key'));
+    }
+
+    public function test_resend_uses_global_key_when_hospital_key_is_not_saved(): void
+    {
+        $hospital = Hospital::factory()->create();
+        app(HospitalSettings::class)->for($hospital)->setCredential('email', [
+            'mailer' => 'resend',
+            'from_address' => 'billing@hospital-a.test',
+            'from_name' => 'Hospital A Billing',
+        ]);
+        config(['services.resend.key' => 're_global-key-123456789']);
+
+        app(HospitalMailService::class)->runForHospital((int) $hospital->id, function (): void {
+            $this->assertSame('re_global-key-123456789', config('services.resend.key'));
+        });
+    }
+
     public function test_two_hospitals_use_their_own_credentials(): void
     {
         $hospitalA = Hospital::factory()->create();

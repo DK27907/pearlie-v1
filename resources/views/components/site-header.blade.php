@@ -61,6 +61,7 @@
                         <a href="{{ route('superadmin.dashboard') }}" class="text-sm font-semibold text-[#1a5276] hover:text-[#0a2f44]">Platform Admin</a>
                     @elseif (! $isPlatformPage && auth()->user()->isAdmin())
                         <a href="{{ url('/admin/dashboard') }}" class="text-sm font-semibold text-[#1a5276] hover:text-[#0a2f44]">Admin Dashboard</a>
+                        <a href="{{ route('admin.billing.index') }}" class="text-sm font-semibold text-[#1a5276] hover:text-[#0a2f44]">Billing</a>
                     @endif
                     @if (! $isPlatformPage && auth()->user()->isDoctor())
                         <a href="{{ url('/doctor/dashboard') }}" class="text-sm font-semibold text-[#1a5276] hover:text-[#0a2f44]">My Dashboard</a>
@@ -105,6 +106,7 @@
                     <a href="{{ route('superadmin.dashboard') }}" class="block rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Platform Admin</a>
                 @elseif (! $isPlatformPage && auth()->user()->isAdmin())
                     <a href="{{ url('/admin/dashboard') }}" class="block rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Admin Dashboard</a>
+                    <a href="{{ route('admin.billing.index') }}" class="block rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Billing</a>
                 @endif
                 @if (! $isPlatformPage && auth()->user()->isDoctor())
                     <a href="{{ url('/doctor/dashboard') }}" class="block rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">My Dashboard</a>
