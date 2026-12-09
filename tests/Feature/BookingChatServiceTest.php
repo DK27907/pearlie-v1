@@ -1531,7 +1531,8 @@ class BookingChatServiceTest extends TestCase
         $this->assertDatabaseHas('escalations', ['is_urgent' => true]);
     }
 
-    public function test_returning_patient_is_greeted_and_offered_a_real_recent_service_rebooking(): void
+    #[DataProvider('freshGreetings')]
+    public function test_fresh_greeting_clears_a_stale_rebooking_offer(string $message): void
     {
         [$hospital, $services] = $this->createContext();
         $chat = app(BookingChatService::class);
@@ -1545,12 +1546,37 @@ class BookingChatServiceTest extends TestCase
             'preferred_date' => today()->subMonth(),
             'status' => AppointmentRequest::STATUS_COMPLETED,
         ]);
-        $response = $chat->handle($sessionId, 'Hello', 'web');
+        $staleState = $chat->getState($sessionId);
+        $staleState['offered_service_id'] = $services[0]->id;
+        Conversation::query()
+            ->where('session_id', $sessionId)
+            ->where('channel', 'web')
+            ->latest('id')
+            ->firstOrFail()
+            ->forceFill(['chat_state' => $staleState])
+            ->save();
 
-        $this->assertStringContainsString('Welcome back, Jane Doe!', $response->message);
-        $this->assertStringContainsString('rebook Dental Cleaning', $response->message);
-        $this->assertSame(['yes', 'no'], array_column($response->quickReplies, 'value'));
+        $response = $chat->handle($sessionId, $message, 'web');
+
+        $this->assertStringContainsString('Jane Doe', $response->message);
+        $this->assertStringNotContainsString('rebook', mb_strtolower($response->message));
+        $this->assertSame([], $response->quickReplies);
+        $this->assertSame('IDLE', $response->state);
+        $this->assertNull($response->collectedFields['offered_service_id']);
         $this->assertDatabaseHas('patients', ['name' => 'Jane Doe']);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function freshGreetings(): array
+    {
+        return [
+            'hello' => ['Hello'],
+            'hi' => ['Hi'],
+            'niaje' => ['Niaje'],
+            'habari' => ['Habari'],
+        ];
     }
 
     public function test_expired_whatsapp_rebooking_selection_advances_to_doctor_and_date_steps(): void
@@ -1570,8 +1596,15 @@ class BookingChatServiceTest extends TestCase
             'preferred_date' => today()->subMonth(),
             'status' => AppointmentRequest::STATUS_COMPLETED,
         ]);
-        $rebookingPrompt = $chat->handle($phone, 'Hello', 'whatsapp');
-        $this->assertStringContainsString('Would you like to rebook Dental Cleaning?', $rebookingPrompt->message);
+        $staleState = $chat->getState($phone, 'whatsapp');
+        $staleState['offered_service_id'] = $services[0]->id;
+        Conversation::query()
+            ->where('session_id', $sessionId)
+            ->where('channel', 'whatsapp')
+            ->latest('id')
+            ->firstOrFail()
+            ->forceFill(['chat_state' => $staleState])
+            ->save();
 
         $this->travel(2)->minutes();
         $doctorPrompt = $chat->handle($phone, 'rebook_yes', 'whatsapp');
