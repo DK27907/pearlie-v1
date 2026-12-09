@@ -32,6 +32,14 @@ class ChatLanguageDetector
         'bye', 'goodbye', 'hello', 'hey', 'hi', 'thank', 'thanks',
     ];
 
+    public function isGreeting(string $message): bool
+    {
+        return preg_match(
+            '/\A(?:hi|hello|hey|habari(?:\s+yako|\s+za\s+(?:asubuhi|mchana|jioni))?|hujambo|jambo|mambo(?:\s+vipi)?|vipi|niaje|sasa|shikamoo|marahaba|salama|poa|freshi|mzuri|nzuri|yo|sup|what\s+s\s+up|whats\s+up|good morning|good afternoon|good evening)[.!?,\s]*\z/u',
+            mb_strtolower(trim($message)),
+        ) === 1;
+    }
+
     public function detectLanguage(string $message): string
     {
         $tokens = $this->tokens($message);

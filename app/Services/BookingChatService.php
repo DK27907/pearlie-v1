@@ -284,6 +284,16 @@ class BookingChatService
             ? $this->validatedState($latestConversation->chat_state, $channelId, $channel)
             : $this->emptyState();
 
+        if ($this->languageDetector->isGreeting($message)
+            && $previousState['state'] === self::STATE_IDLE
+            && filled($previousState['offered_service_id'] ?? null)
+        ) {
+            $previousState = $this->emptyState(
+                language: $this->languageDetector->detectLanguage($message),
+                stateVersion: $previousState['state_version'],
+            );
+        }
+
         $message = $this->normalizeInteractiveSelection($message, $previousState);
         $isRebookingReply = $previousState['state'] === self::STATE_IDLE
             && filled($previousState['offered_service_id'] ?? null)
@@ -356,7 +366,6 @@ class BookingChatService
                 $state['language'],
                 $patient,
                 $patientWasReturning,
-                $state,
             );
 
             return $this->respond(
@@ -605,7 +614,6 @@ class BookingChatService
                 $state['language'],
                 $patient,
                 $patientWasReturning,
-                $state,
             );
 
             return $this->respond(
@@ -1208,7 +1216,6 @@ class BookingChatService
                 $state['language'],
                 $patient,
                 $patientWasReturning,
-                $state,
             );
 
             return $this->respond(
@@ -3221,7 +3228,7 @@ class BookingChatService
         if (preg_match('/\b(?:are you (?:okay|ok|well)|how are you|how(?:\'s| is) it going)\b/iu', $normalized)) {
             return 'social';
         }
-        if (preg_match('/^(?:hi|hello|hey|habari(?:\s+yako|\s+za\s+(?:asubuhi|mchana|jioni))?|hujambo|jambo|mambo(?:\s+vipi)?|vipi|niaje|sasa|shikamoo|marahaba|salama|poa|freshi|mzuri|nzuri|yo|sup|what\s+s\s+up|whats\s+up|good morning|good afternoon|good evening)[.!?,\s]*$/u', $normalized)) {
+        if ($this->languageDetector->isGreeting($normalized)) {
             return 'greeting';
         }
         if (preg_match('/\b(help|support|what can you do|how does this work|nisaidie|msaada|saidia)\b/iu', $normalized)) {
@@ -5189,7 +5196,6 @@ class BookingChatService
     }
 
     /**
-     * @param  array<string, mixed>  $state
      * @return array{message: string, quickReplies: array<int, array{id: string, label: string, value: string}>}
      */
     private function patientGreeting(
@@ -5198,7 +5204,6 @@ class BookingChatService
         string $language,
         Patient $patient,
         bool $returning,
-        array &$state,
     ): array {
         $recentAppointment = $returning
             ? AppointmentRequest::withoutGlobalScope('hospital')
@@ -5217,25 +5222,8 @@ class BookingChatService
             $patientName,
             returning: $returning && filled($patientName),
         );
-        $quickReplies = [];
 
-        if ($recentAppointment !== null && $recentAppointment->service_id !== null) {
-            $service = Service::query()
-                ->where('hospital_id', $hospital->id)
-                ->active()
-                ->whereKey($recentAppointment->service_id)
-                ->first();
-
-            if ($service !== null) {
-                $state['offered_service_id'] = $service->id;
-                $message .= $language === self::LANGUAGE_SWAHILI
-                    ? ' Je, ungependa kuweka tena miadi ya '.$service->name.'?'
-                    : ' Would you like to rebook '.$service->name.'?';
-                $quickReplies = $this->yesNoQuickReplies($language);
-            }
-        }
-
-        return ['message' => $message, 'quickReplies' => $quickReplies];
+        return ['message' => $message, 'quickReplies' => []];
     }
 
     private function rememberPatient(
